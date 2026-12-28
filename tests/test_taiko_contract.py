@@ -23,8 +23,24 @@ class FetchTaikoStructureTest(unittest.TestCase):
         cls.tree = ast.parse((ROOT / "data_fetcher.py").read_text(encoding="utf-8"))
         cls.fn = next(
             node for node in cls.tree.body
-            if isinstance(node, ast.FunctionDef) and node.name == "fetch_taiko"
+            if isinstance(node, ast.FunctionDef) and node.name == "fetch_mode"
         )
+
+    def _wrapper_call(self, fn_name):
+        fn = next(
+            node for node in self.tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == fn_name
+        )
+        call = next(node for node in ast.walk(fn) if isinstance(node, ast.Call))
+        return call
+
+    def test_mode_wrappers(self):
+        taiko_call = self._wrapper_call("fetch_taiko")
+        self.assertEqual(taiko_call.func.id, "fetch_mode")
+        self.assertEqual([ast.literal_eval(arg) for arg in taiko_call.args], ["taiko", 1])
+        std_call = self._wrapper_call("fetch_std")
+        self.assertEqual(std_call.func.id, "fetch_mode")
+        self.assertEqual([ast.literal_eval(arg) for arg in std_call.args], ["osu", 0])
 
     def test_db_setup_calls_inside_with_block(self):
         with_node = next(node for node in self.fn.body if isinstance(node, ast.With))
@@ -35,37 +51,55 @@ class FetchTaikoStructureTest(unittest.TestCase):
         ]
         self.assertEqual(calls, ["create", "create", "create", "create"])
 
-    def test_beatmap_select_filters_taiko_mode(self):
+    def test_beatmap_select_filters_by_game_mode(self):
         selects = [
             node for node in ast.walk(self.fn)
             if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "select"
         ]
-        self.assertTrue(selects, "fetch_taiko should query Beatmap.MOD_STAR")
+        self.assertTrue(selects, "fetch_mode should query Beatmap.MOD_STAR")
         has_mode_filter = False
         for call in selects:
             for kw in call.keywords:
                 if kw.arg == "where" and isinstance(kw.value, ast.Dict):
                     values = [
-                        v.value for v in kw.value.values
-                        if isinstance(v, ast.Constant) and v.value == "taiko"
+                        v for v in kw.value.values
+                        if isinstance(v, ast.Name) and v.id == "game_mode"
                     ]
                     if values:
                         has_mode_filter = True
-        self.assertTrue(has_mode_filter, "Beatmap select must filter GAME_MODE == 'taiko'")
+        self.assertTrue(has_mode_filter, "Beatmap select must filter GAME_MODE by game_mode")
 
     def test_attribute_backfill_uses_batched_commits(self):
-        for fn_name in ("fetch_std", "fetch_taiko"):
-            fn = next(
-                node for node in self.tree.body
-                if isinstance(node, ast.FunctionDef) and node.name == fn_name
-            )
-            commits = [
-                node for node in ast.walk(fn)
-                if isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "commit"
-            ]
-            self.assertEqual(len(commits), 2, f"{fn_name} should commit every 50 rows and once at the end")
+        commits = [
+            node for node in ast.walk(self.fn)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "commit"
+        ]
+        self.assertEqual(len(commits), 2, "fetch_mode should commit every 50 rows and once at the end")
+
+
+    def test_ranking_request_omits_empty_variant(self):
+        fn = next(
+            node for node in self.tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "fetch_user_ranking"
+        )
+        param_keys = []
+        for node in ast.walk(fn):
+            if (
+                isinstance(node, ast.Assign)
+                and isinstance(node.value, ast.Dict)
+                and any(isinstance(t, ast.Name) and t.id == "param" for t in node.targets)
+            ):
+                param_keys = [k.value for k in node.value.keys if isinstance(k, ast.Constant)]
+        self.assertEqual(param_keys, ["cursor[page]"])
+        source = (ROOT / "data_fetcher.py").read_text(encoding="utf-8")
+        self.assertIn('if variant:\n            param["variant"] = variant', source)
+
+    def test_skip_attributes_blocks_osu_tools_calls(self):
+        source = (ROOT / "data_fetcher.py").read_text(encoding="utf-8")
+        self.assertIn("SKIP_ATTRIBUTE_CALCULATION = bool(skip_attributes)", source)
+        self.assertIn("if not SKIP_ATTRIBUTE_CALCULATION:", source)
 
 
 class TaikoProviderTest(unittest.TestCase):

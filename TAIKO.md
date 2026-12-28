@@ -16,7 +16,7 @@
 
 修改：
 
-- `data_fetcher.py`：新增 `fetch_taiko()`；`ensure_beatmap_attributes` 支持 `mode="taiko"`；`parse_beatmap_data` / 后处理兼容 taiko；回填 Mod 属性时只查询 taiko 谱面
+- `data_fetcher.py`：`fetch_std` / `fetch_taiko` 合并为 `fetch_mode(game_mode, mode_int, ...)`（保留原函数为薄封装），支持 `countries` / `max_page` / `max_best_users` / `max_maps` / `skip_attributes` 小样本参数；`ensure_beatmap_attributes` 支持 `mode="taiko"`；`parse_beatmap_data` / 后处理兼容 taiko；回填 Mod 属性时只查询 taiko 谱面；排行榜请求在 `variant` 为空时不再发送该参数（否则 API 返回 422）
 - `data/data_process.py`：Mod embedding 初始化与 beatmap embedding 分支兼容 taiko
 - `osu_utils.py`：新增 `TAIKO_MODS`；`get_user_bp` 兼容 taiko
 - `pipeline.py` / `recommender.py` / `train_score_als_db.py` / `score/__init__.py` / `recommend/__init__.py`：接入 taiko 分支
