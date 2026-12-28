@@ -163,10 +163,7 @@ STD_MODS = dict(
 )
 
 # osu!taiko uses the same mod bitmask for HD/HR/DT combinations as osu!standard.
-TAIKO_MODS = dict(
-    (mods_to_db_key(x), x) for x in
-    [['NM'], ['HD'], ['HR'], ['DT'], ['HD', 'HR'], ['HD', 'DT'], ['HR', 'DT'], ['HR', 'HD', 'DT']]
-)
+TAIKO_MODS = dict(STD_MODS)
 
 def predict_score_std(connection, uid, variant, config: NetworkConfig, bid, mod):
     """

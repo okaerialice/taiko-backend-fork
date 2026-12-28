@@ -617,7 +617,7 @@ def insert_scores(conn, score_db_data):
     repository.insert_or_replace(conn, Score.TABLE_NAME, data, or_ignore=False)
 
 
-def post_process_db_std(user_id=None, conn=None):
+def post_process_db_common(user_id=None, conn=None):
     """
     fill up the blanks about Score.GAME_MODE, Score.CS
     @param user_id:osu uid
@@ -754,7 +754,7 @@ def update_single_user(connection, config: NetworkConfig, user_name=None, user_i
         if game_mode == 'mania':
             post_process_db_mania(uid, connection)
         elif game_mode in ('osu', 'taiko'):
-            post_process_db_std(uid, connection)
+            post_process_db_common(uid, connection)
         else:
             raise
         train_personal_embedding_online(config, f"{uid}-{game_mode}-{variant}", connection)
@@ -835,7 +835,7 @@ def fetch_mode(game_mode, mode_int, countries=None, max_page=10000, max_best_use
 
         fetch_ranked_beatmaps(mode_int, max_maps=max_maps)
         fetch_best_performance(game_mode=game_mode, max_user=max_best_users)
-        post_process_db_std()
+        post_process_db_common()
 
         if skip_attributes:
             return

@@ -65,11 +65,16 @@ class STDScoreDataProvider(BaseScoreDataProvider):
         if user_mode != self.config.game_mode:
             return None
         table_name = f"{Score.TABLE_NAME}" if self.online else f"{Score.TABLE_NAME}_u"
+        # Offline training reads the mode-filtered temp tables (no game_mode
+        # column); the online path reads the full Score table and must filter by
+        # mode itself so other modes' scores of the same user are not mixed in.
+        mode_filter = f"AND {Score.GAME_MODE} == '{self.config.game_mode}' " if self.online else ""
         sql = (
             f"SELECT {Score.BEATMAP_ID}, {Score.PP}, {Score.IS_DT}, {Score.IS_HR}, {Score.IS_HD} "
             f"FROM {table_name} "
             f"WHERE {Score.USER_ID} == {user_id} "
             f"AND {Score.PP} >= 1 "
+            + mode_filter
             # f"AND NOT {Score.IS_EZ} AND NOT {Score.IS_FL} AND NOT {Score.IS_HT}"
         )
         mod_emb_id = []

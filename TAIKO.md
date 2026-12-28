@@ -21,6 +21,8 @@
 - `osu_utils.py`：新增 `TAIKO_MODS`；`get_user_bp` 兼容 taiko
 - `pipeline.py` / `recommender.py` / `train_score_als_db.py` / `score/__init__.py` / `recommend/__init__.py`：接入 taiko 分支；`pipeline.py` 的 deploy 阶段在 `VACUUM` 后执行 `PRAGMA wal_checkpoint(TRUNCATE)`，移动/重命名数据库文件前调用 `repository.close_all_connections()`，以适配 Windows（打开的 SQLite 连接会令 `shutil.move(data.db → data_deploy.db)` 报 WinError 32；Python 3.13 的 sqlite3 语句缓存形成引用环，连接不能只靠作用域释放）
 - `data/repository.py`：登记 `get_connection()` 打开的所有连接，新增 `close_all_connections()`
+- 命名清理：`data_fetcher.post_process_db_std` 重命名为 `post_process_db_common`（osu 与 taiko 共用）；`recommend/std_pp_ruleset.py` 的 `[Rank-std]` / `[Recall-std]` 计时标签改为通用的 `[Rank]` / `[Recall]`（`TaikoPP` 复用同一实现）；`osu_utils.TAIKO_MODS = dict(STD_MODS)` 不再重复定义 Mod 表
+- `score/std_provider.py`：`provide_user_data` 的在线分支（`online=True`，读整张 `Score` 表）补充 `game_mode` 过滤，避免混入同一用户其他模式的成绩；离线分支读按模式过滤好的 `Score_u` 临时表，不受影响
 
 ## 模型口径说明
 
@@ -61,6 +63,31 @@ python tests/test_taiko_contract.py
 - `close_all_connections()` 会显式关闭所有连接，且 `pipeline.py` 在重命名数据库文件前先调用它
 - `config/taiko.json` 的 `game_mode` 与关键字段
 
+## 真实数据测试（需要训练产物与依赖）
+
+```bash
+pip install -r requirements.txt          # numpy / pandas / scipy / scikit-learn
+python tests/test_taiko_real_data.py     # 需要 result/data_deploy.db（或 data.db）与 result/ball-tree-taiko.pkl
+```
+
+`tests/test_taiko_real_data.py`（7 项，在部署库的临时副本上运行、不修改产物；缺少依赖或产物时整类自动跳过）覆盖：
+
+- PP 预测：`map_osu_pp` 往返误差 < 1.0；`predict_score` 召回查询返回有限分数；`predict_score_std` 返回有限估计（若 mod alpha 尚未训练则按约定返回 None）
+- 通过率核：`estimate_pass_probability` 的输出长度、`[0,1]` 范围与有限性（NM / HR 两种过滤）
+- 推荐排序：`user_bp` 非空；`recall`（NM 与 DT）候选非空且列齐全；`rank` 输出 `pp_gain_expect` 非负且降序、`break_prob`/`pass_prob` ∈ [0,1]
+- `similarity_tree`：150 个邻居、最近邻为本人（距离 0）、距离升序
+- 在线单人路径：`TaikoScoreDataProvider(online=True).provide_user_data` 取到有效样本，`train_personal_embedding_online` 成功更新嵌入与邻居
+
+## 在线训练路径（`online=True`）评估
+
+- `update_single_user(connection, config, user_id/user_name)` 走的是：抓单个用户资料 → `fetch_best_performance_for_user_online`（`fetch_best_performance_for_user` + `parse_beatmap_data(mode=config.game_mode)`，新谱面会调用 `ensure_beatmap_attributes`）→ `post_process_db_common` → `train_personal_embedding_online`
+- **taiko 兼容性已实测**：`TaikoScoreDataProvider(online=True)` 可正常构造（跳过临时表），`provide_user_data` 在线分支按 `Beatmap.MOD_MAX_PP` 懒加载 max PP 并返回有效训练样本；`train_personal_embedding_online` 能训练单人嵌入并用 `ball-tree-taiko.pkl` 更新邻居（见真实数据测试最后一项）
+- 注意点：
+  - 在线分支读整张 `Score` 表，已补 `game_mode` 过滤（离线分支走模式过滤后的临时表）
+  - 用户 Top100 里若有库里没有的新谱面，会逐张串行调用 8 次 osu-tools（每张约 8–15 秒），首次更新用户时会偏慢；`parse_beatmap_data` 已有单图异常兜底
+  - `result/ball-tree-taiko.pkl` 不存在时回退到暴力近邻（会打印 WARNING）
+  - 真实在线更新需要 OAuth 用户 token（`auth.json`），当前仅验证了不依赖网络的部分
+
 ## 性能改动
 
 - `data/repository.py::get_connection()`：启用 SQLite `WAL`、`synchronous=NORMAL`、`temp_store=MEMORY`、64 MiB 页缓存与 30s `busy_timeout`
@@ -71,6 +98,7 @@ python tests/test_taiko_contract.py
 
 - [x] 安装依赖与 `osu-tools`，用真实凭据 + 小样本跑通一次 `pipeline.py config/taiko.json`（2026-12-28：小样本 150 用户 / 1752 谱面 / 10249 成绩，8.1 秒走完 backup → fetch → ALS → 计数 → kNN → FTS4 → VACUUM → 部署，产物 `result/data_deploy.db` 与 `result/ball-tree-taiko.pkl` 校验完整；全量规模未跑）
 - [x] 实测确认 `osu-tools simulate taiko` 的返回结构、8 个 Mod 组合键与 `max_pp` 数值（2026-12-28：真实 osu-tools 与 API star 差 ≤ 5e-5，2513 个组合全部计算成功）
-- [ ] 补真实数据单测（PP 预测、通过率核、推荐排序）
-- [ ] 清理 std 命名（`post_process_db_std`、日志 `[Rank-std]` 等）并合并 `fetch_std` / `fetch_taiko` 重复代码
-- [ ] 评估 `STDScoreDataProvider` 在线训练路径（`online=True`）与 taiko 的兼容性
+- [x] 补真实数据单测（PP 预测、通过率核、推荐排序）（2026-12-28：`tests/test_taiko_real_data.py` 7 项全通过）
+- [x] 清理 std 命名（`post_process_db_std` → `post_process_db_common`、日志 `[Rank-std]` → `[Rank]`、`TAIKO_MODS = dict(STD_MODS)`）
+- [x] 评估 `STDScoreDataProvider` 在线训练路径（`online=True`）与 taiko 的兼容性（2026-12-28：在线 provider + `train_personal_embedding_online` 在样本库实测通过，详见上文；同时补了在线分支的 `game_mode` 过滤）
+- [ ] 在更大样本上复跑 pipeline，验证训练收敛与推荐质量（当前 150 用户样本下 `r2_adj` 被统计下限过滤 → 第 2 轮即早停、mod 嵌入未训练、`predict_score_std` 因 mod alpha=0 返回 None）

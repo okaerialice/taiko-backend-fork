@@ -37,7 +37,7 @@ class STDPP(PPRuleSet):
         dt_star = osu_utils.MOD_INT_MAPPING["DT"]
         hr_star = osu_utils.MOD_INT_MAPPING["HR"]
 
-        with self.timing("[Rank-std] PP"):
+        with self.timing("[Rank] PP"):
             # estimate pp incre
             for i, row in enumerate(data.itertuples(name=None)):
                 (bid, mod), star, max_pp, _, pred_pp, _, speed, _, _ = row
@@ -91,7 +91,7 @@ class STDPP(PPRuleSet):
         # calculate pass prob
         pass_probs = np.ones(len(probable_pps))
         for key in pass_feature_list:
-            with self.timing(f"[Rank-std] pass ({key})"):
+            with self.timing(f"[Rank] pass ({key})"):
                 speed, is_hr = key.split("/")
                 speed = int(speed)
                 is_hr = int(is_hr) == 1
@@ -119,7 +119,7 @@ class STDPP(PPRuleSet):
         data['true_mod'] = true_mods
         data['pp_gain_expect'] = data['pp_gain (breaking)'] * data['break_prob'] * data['pass_prob']
 
-        with self.timing(f"[Rank-std] sort"):
+        with self.timing(f"[Rank] sort"):
             data = pd.DataFrame(data,
                                 columns=['name', 'star', "max_pp",
                                         'true_pp',
@@ -158,12 +158,12 @@ class STDPP(PPRuleSet):
             BeatmapEmbedding.TABLE_NAME + ".item_embedding_alpha": ('!=', 0)
         }
 
-        with self.timing(f"[Recall-std] predict score"):
+        with self.timing(f"[Recall] predict score"):
             cursor += list(
                 osu_utils.predict_score(self.connection, query_params, self.config.embedding_size,
                                         projection=base_projection))
         
-        with self.timing(f"[Recall-std] post process score"):
+        with self.timing(f"[Recall] post process score"):
             for x in cursor:
                 pp_ratio, bid, speed, mod_star, mod_max_pp, version, name, set_id, \
                 count_ht, count_nm, count_dt = x[:len(base_projection) + 1]
