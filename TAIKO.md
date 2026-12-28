@@ -78,15 +78,45 @@ python tests/test_taiko_real_data.py     # 需要 result/data_deploy.db（或 da
 - `similarity_tree`：150 个邻居、最近邻为本人（距离 0）、距离升序
 - 在线单人路径：`TaikoScoreDataProvider(online=True).provide_user_data` 取到有效样本，`train_personal_embedding_online` 成功更新嵌入与邻居
 
+## 并发属性回填工具（`tools/`）
+
+`fetch_mode` 内置的属性回填是单线程、每图 8 次 osu-tools 调用，全量样本会很慢；`tools/` 下提供两个纯标准库脚本做并发回填，并通过可续跑的 JSONL 记录进度：
+
+```bash
+# 1) 并发下载 .osu + 跑 simulate：--scope scored 只算 Score 里出现的 (谱面, Mod) 对；--scope all 算每张图全部 8 个组合
+python tools/fill_mod_attributes.py --scope scored --jobs 16
+python tools/fill_mod_attributes.py --scope all --jobs 20          # 全量约 1752 图 x 8 ≈ 14016 次模拟
+
+# 2) 把结果写回 Beatmap.MOD_STAR / Beatmap.MOD_MAX_PP
+python tools/apply_mod_attributes.py
+```
+
+- 默认 `--db result/data.db`、`--results result/mod_attributes.jsonl`、`--cache-dir result/cache/maps`；可用 `--limit N` 做小批量测试
+- osu-tools 命令优先级：`--dotnet` / `--calculator` 显式传入 → `data/secret.json` 的 `osu_tools_command`（`[dotnet, PerformanceCalculator.dll]` 形式）
+- 中断后重跑会自动跳过 JSONL 里已有的 `(bid, mod)`；`simulate` 失败会重试一次并计入失败数（退出码 1）；`apply_mod_attributes.py` 会统计 complete(8) / partial / missing 并在结束前打印样例校验值
+
+## 命令行运行推荐报告（`recommender.py`）
+
+```bash
+python recommender.py taiko 165027     # 生成 report/taiko/<用户名>_bp.xlsx / _recommend.xlsx / similar users.xlsx
+python recommender.py osu 12345        # 原 std 报告（report/std/）
+python recommender.py mania 12345      # mania 报告；兼容旧写法 `python recommender.py 12345`
+```
+
+- `test_taiko()` 遍历 `TAIKO_MODS` 的 8 个 Mod 组合做 `recall → rank`，打印 NM 前 5 推荐，并保存 `similarity` 与 `similarity_tree` 对比表
+- `save_excel()` 已改为 pandas 3 兼容写法（`with pd.ExcelWriter(...)`、不再调用已移除的 `writer.save()`，自动创建输出目录、空表安全处理）
+- `test_std()` / `test_mania()` / `test_taiko()` 均支持传入 uid；`predict()` 在用户无成绩/无候选时给出提示而不是抛异常
+
 ## 在线训练路径（`online=True`）评估
 
 - `update_single_user(connection, config, user_id/user_name)` 走的是：抓单个用户资料 → `fetch_best_performance_for_user_online`（`fetch_best_performance_for_user` + `parse_beatmap_data(mode=config.game_mode)`，新谱面会调用 `ensure_beatmap_attributes`）→ `post_process_db_common` → `train_personal_embedding_online`
 - **taiko 兼容性已实测**：`TaikoScoreDataProvider(online=True)` 可正常构造（跳过临时表），`provide_user_data` 在线分支按 `Beatmap.MOD_MAX_PP` 懒加载 max PP 并返回有效训练样本；`train_personal_embedding_online` 能训练单人嵌入并用 `ball-tree-taiko.pkl` 更新邻居（见真实数据测试最后一项）
+- **联网实测已通过（2026-12-28）**：在 `data_deploy.db` 临时副本上用 `auth.json`（client-credentials token 即可访问公开端点）调用 `update_single_user(conn, config, user_id=165027)`：2.0 秒返回 `(True, 165027)`，用户/100 条成绩入库，在线重新训练的单人嵌入与邻居写入 `UserEmbedding`（该用户 Top100 的 100 张谱面都已在库中，未触发新谱面属性回填）
 - 注意点：
   - 在线分支读整张 `Score` 表，已补 `game_mode` 过滤（离线分支走模式过滤后的临时表）
   - 用户 Top100 里若有库里没有的新谱面，会逐张串行调用 8 次 osu-tools（每张约 8–15 秒），首次更新用户时会偏慢；`parse_beatmap_data` 已有单图异常兜底
   - `result/ball-tree-taiko.pkl` 不存在时回退到暴力近邻（会打印 WARNING）
-  - 真实在线更新需要 OAuth 用户 token（`auth.json`），当前仅验证了不依赖网络的部分
+  - 若后续要支持用户私有数据/写操作，才需要真正的用户 OAuth 授权流程；目前公开读取用 client-credentials token 即可
 
 ## 性能改动
 
