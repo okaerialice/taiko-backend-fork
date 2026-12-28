@@ -1,0 +1,67 @@
+# taiko 分支说明（实验性 fork）
+
+本仓库是 [`AlphaOSU/AlphaOSU`](https://github.com/AlphaOSU/AlphaOSU) 的个人 fork，实验性加入 **osu!taiko** 支持。
+
+> **状态：未完成端到端验证。** 代码路径已补齐并通过静态/契约检查，但尚未用真实凭据 + `osu-tools` 跑通完整 `pipeline.py` 训练与推荐；请勿用于生产或对外服务。
+>
+> **许可提醒**：上游仓库未附带 License，本 fork 仅作个人研究备查，不授予任何再分发许可。
+
+## 改动范围
+
+新增：
+
+- `config/taiko.json`：taiko 模式配置（`game_mode: "taiko"`、embedding 尺寸、ball-tree 路径等）
+- `score/taiko_provider.py`：`TaikoScoreDataProvider`，在构建 ALS 临时表 `Score_b` / `Score_u` 时只保留 `game_mode='taiko'` 且排除 `EZ / FL / HT` 的成绩
+- `recommend/taiko_pp_ruleset.py`：`TaikoPP(STDPP)`，使用与 std 相同的 Mod bitmask（`TAIKO_MODS`），复用归一化 PP 比值模型
+
+修改：
+
+- `data_fetcher.py`：新增 `fetch_taiko()`；`ensure_beatmap_attributes` 支持 `mode="taiko"`；`parse_beatmap_data` / 后处理兼容 taiko；回填 Mod 属性时只查询 taiko 谱面
+- `data/data_process.py`：Mod embedding 初始化与 beatmap embedding 分支兼容 taiko
+- `osu_utils.py`：新增 `TAIKO_MODS`；`get_user_bp` 兼容 taiko
+- `pipeline.py` / `recommender.py` / `train_score_als_db.py` / `score/__init__.py` / `recommend/__init__.py`：接入 taiko 分支
+
+## 模型口径说明
+
+- **PP 预测**：`STDPP` 并不套用 osu!std 的 PP 公式，而是用 ALS 嵌入预测「相对 Modded 最大 PP 的归一化比值」，`pred_pp = ratio × max_pp`；`max_pp` 来自 `osu-tools simulate <mode>` 对每个 Mod 组合的模拟结果（存储在 `Beatmap.MOD_MAX_PP`）。因此 `TaikoPP` 继承 `STDPP` 是当前架构下的预期做法。
+- **Mod 组合**：`osu-tools simulate <mode> ... -m DT -m HD -m HR` 预期枚举 8 个 Mod 组合（NM / HD / HR / DT / HDHR / HDDT / HRDT / HDHRDT），与 `TAIKO_MODS` 的 8 个键对应。**这一点尚未用真实 `osu-tools` 输出验证**，第一次实跑时请先确认 `result/cache` 与 `Beatmap.MOD_STAR` / `MOD_MAX_PP` 的键是否齐全。
+- **通过率核**：`train_pass_kernel` 的邻居 SQL 已按 `config.game_mode` 过滤，taiko 可直接复用。
+
+## 运行前置
+
+1. 安装 Python 依赖：
+
+```bash
+pip install -r requirements.txt
+```
+
+2. 安装 .NET 6 SDK，并 clone / build [ppy/osu-tools](https://github.com/ppy/osu-tools/)；在 `data/secret.json` 的 `osu_tools_command` 中填入命令（参照 `data/secret.json.example`）。
+
+3. 准备 `data/secret.json`（从 `data/secret.json.example` 复制并填写 osu! OAuth 应用信息）；**该文件与 `result/` 下的数据库均已被 `.gitignore` 忽略，切勿提交**。上游说明提到拉取 DT/HT/国家榜可能需要 osu! supporter 账号。
+
+4. 运行完整流程（注意需要传入配置路径）：
+
+```bash
+python pipeline.py config/taiko.json
+```
+
+## 最小检查（无需安装依赖）
+
+```bash
+python -m py_compile data_fetcher.py score/taiko_provider.py recommend/taiko_pp_ruleset.py
+python tests/test_taiko_contract.py
+```
+
+`tests/test_taiko_contract.py` 用标准库与内存 SQLite 覆盖：
+
+- `fetch_taiko()` 初始化数据库连接时四个 `create` 调用都在 `with` 块内，且回填星数时按 `game_mode='taiko'` 过滤
+- `TaikoScoreDataProvider` 可正常导入，并将 osu / EZ / FL / HT 成绩排除、仅保留 taiko 成绩
+- `config/taiko.json` 的 `game_mode` 与关键字段
+
+## 已知待办
+
+- [ ] 安装依赖与 `osu-tools`，用真实凭据 + 小样本跑通一次 `pipeline.py config/taiko.json`
+- [ ] 实测确认 `osu-tools simulate taiko` 的返回结构、8 个 Mod 组合键与 `max_pp` 数值
+- [ ] 补真实数据单测（PP 预测、通过率核、推荐排序）
+- [ ] 清理 std 命名（`post_process_db_std`、日志 `[Rank-std]` 等）并合并 `fetch_std` / `fetch_taiko` 重复代码
+- [ ] 评估 `STDScoreDataProvider` 在线训练路径（`online=True`）与 taiko 的兼容性

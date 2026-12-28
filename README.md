@@ -1,5 +1,9 @@
 # AlphaOsu!
 
+> **个人实验性 fork**：本仓库在上游基础上实验性加入 osu!taiko 支持（**未完成端到端验证**）。
+> taiko 改动清单、运行方式与已知限制见 **[TAIKO.md](TAIKO.md)**。
+> 上游仓库未附带 License，本 fork 仅作个人研究备查，不授予再分发许可。
+
 [![](https://img.shields.io/endpoint?color=blue&url=https%3A%2F%2Falphaosu.keytoix.vip%2Fapi%2Fstatistics%3Ftype%3Duser)](https://alphaosu.keytoix.vip/)
 [![](https://img.shields.io/endpoint?color=orange&url=https%3A%2F%2Falphaosu.keytoix.vip%2Fapi%2Fstatistics%3Ftype%3Drecommend)](https://alphaosu.keytoix.vip/)
 [![](https://img.shields.io/endpoint?color=green&url=https%3A%2F%2Falphaosu.keytoix.vip%2Fapi%2Fstatistics%3Ftype%3Dusage)](https://alphaosu.keytoix.vip/)
