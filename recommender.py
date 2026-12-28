@@ -3,7 +3,7 @@ import time
 
 import osu_utils
 from data.model import *
-from recommend import PPRuleSet, ManiaPPV3, ManiaPPV4, STDPP
+from recommend import PPRuleSet, ManiaPPV3, ManiaPPV4, STDPP, TaikoPP
 
 
 class PPRecommender:
@@ -15,6 +15,8 @@ class PPRecommender:
         self.speed_to_pass_model = {}
         if config.game_mode == "osu":
             self.pp_rule_set = STDPP(config, connection)
+        elif config.game_mode == 'taiko':
+            self.pp_rule_set = TaikoPP(config, connection)
         elif config.game_mode == 'mania':
             if rule == 3:
                 self.pp_rule_set: PPRuleSet = ManiaPPV3(config, connection)

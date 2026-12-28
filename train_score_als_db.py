@@ -9,7 +9,7 @@ import os
 import osu_utils
 from data import data_process
 from data.model import *
-from score import ManiaScoreDataProvider, STDScoreDataProvider
+from score import ManiaScoreDataProvider, STDScoreDataProvider, TaikoScoreDataProvider
 
 
 def linear_square(scores, x, weights, epoch, config):
@@ -161,6 +161,8 @@ def train_personal_embedding(key, weights, config, connection,
     """
     if config.game_mode == 'osu':
         provider = STDScoreDataProvider(weights, config, connection, online=True)
+    elif config.game_mode == 'taiko':
+        provider = TaikoScoreDataProvider(weights, config, connection, online=True)
     elif config.game_mode == 'mania':
         provider = ManiaScoreDataProvider(weights, config, connection)
     else:
@@ -282,9 +284,10 @@ def debug_mod_embedding(mod_embedding: EmbeddingData, config: NetworkConfig):
             jj = mod_embedding.key_to_embed_id[j]
             sim = cos_sim(mod_embedding.embeddings[0][ii],
                           mod_embedding.embeddings[0][jj])
-            if config.game_mode == 'osu':
-                mod_i = "".join(osu_utils.STD_MODS[str(i)])
-                mod_j = "".join(osu_utils.STD_MODS[str(j)])
+            if config.game_mode in ('osu', 'taiko'):
+                mods = osu_utils.STD_MODS if config.game_mode == 'osu' else osu_utils.TAIKO_MODS
+                mod_i = "".join(mods[str(i)])
+                mod_j = "".join(mods[str(j)])
             else:
                 mod_i = i
                 mod_j = j
@@ -308,6 +311,8 @@ def train_score_by_als(config: NetworkConfig, connection: sqlite3.Connection):
 
     if config.game_mode == 'osu':
         provider_cls = STDScoreDataProvider
+    elif config.game_mode == 'taiko':
+        provider_cls = TaikoScoreDataProvider
     elif config.game_mode == 'mania':
         provider_cls = ManiaScoreDataProvider
     else:

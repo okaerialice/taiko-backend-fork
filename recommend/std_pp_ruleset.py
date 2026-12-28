@@ -150,7 +150,7 @@ class STDPP(PPRuleSet):
         cursor = []
         query_params = {
             UserEmbedding.TABLE_NAME + "." + UserEmbedding.USER_ID: ('=', uid),
-            UserEmbedding.TABLE_NAME + "." + UserEmbedding.GAME_MODE: ('=', "osu"),
+            UserEmbedding.TABLE_NAME + "." + UserEmbedding.GAME_MODE: ('=', self.config.game_mode),
             ModEmbedding.TABLE_NAME + "." + ModEmbedding.MOD: (
                 '=',
                 osu_utils.mods_to_db_key(required_mods)

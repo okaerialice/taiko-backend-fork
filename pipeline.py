@@ -78,6 +78,8 @@ if __name__ == "__main__":
             data_fetcher.fetch_std()
         elif config.game_mode == 'mania':
             data_fetcher.fetch_mania()
+        elif config.game_mode == 'taiko':
+            data_fetcher.fetch_taiko()
 
         # Third, train the score prediction model.
         register_log_output("train_score")

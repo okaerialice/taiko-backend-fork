@@ -58,8 +58,9 @@ def ensure_beatmap_attributes(beatmap_id, mod_stars, mod_max_pp, mode):
     """
     if mode == 'mania':
         raise NotImplemented
-    elif mode == 'osu':
-        if mod_stars is not None and len(mod_stars) == len(osu_utils.STD_MODS) and mod_max_pp is not None:
+    elif mode in ('osu', 'taiko'):
+        mods = osu_utils.STD_MODS if mode == 'osu' else osu_utils.TAIKO_MODS
+        if mod_stars is not None and len(mod_stars) == len(mods) and mod_max_pp is not None:
             return mod_stars, mod_max_pp
 
         osu_website = api.get_secret_value("osu_website", api.OSU_WEBSITE)
@@ -73,7 +74,7 @@ def ensure_beatmap_attributes(beatmap_id, mod_stars, mod_max_pp, mode):
 
         cmd = list(api.get_secret_value("osu_tools_command", []))
         assert len(cmd) > 0
-        cmd.extend(["simulate", "osu", beatmap_path, "-m", "DT", "-m", "HD", "-m", "HR", "-p"])
+        cmd.extend(["simulate", mode, beatmap_path, "-m", "DT", "-m", "HD", "-m", "HR", "-p"])
         result = json.loads(subprocess.check_output(cmd))
 
         mod_stars = {}
@@ -148,7 +149,7 @@ def parse_beatmap_data(beatmap_data, beatmapset_data, conn: sqlite3.Connection, 
             Beatmap.DT_STAR: dt_star,
             Beatmap.STAR: star
         })
-    elif mode == 'osu':
+    elif mode in ('osu', 'taiko'):
         old = repository.select_first(conn, Beatmap.TABLE_NAME,
                                       project=[Beatmap.SUM_SCORES, Beatmap.MOD_STAR,
                                                Beatmap.MOD_MAX_PP],
@@ -706,7 +707,7 @@ def update_single_user(connection, config: NetworkConfig, user_name=None, user_i
         fetch_best_performance_for_user_online(config, uid, connection)
         if game_mode == 'mania':
             post_process_db_mania(uid, connection)
-        elif game_mode == 'osu':
+        elif game_mode in ('osu', 'taiko'):
             post_process_db_std(uid, connection)
         else:
             raise
@@ -778,6 +779,44 @@ def fetch_std():
             bid, mod_star, mod_max_pp = x
             if mod_star == "{}":
                 mod_star, mod_max_pp = ensure_beatmap_attributes(bid, mod_star, mod_max_pp, "osu")
+                repository.update(conn, Beatmap.TABLE_NAME, [{
+                    Beatmap.MOD_STAR: json.dumps(mod_star, separators=(',', ':')),
+                    Beatmap.MOD_MAX_PP: json.dumps(mod_max_pp, separators=(',', ':')),
+                }], [{
+                    Beatmap.ID: bid
+                }])
+                print(bid, mod_star, mod_max_pp)
+                conn.commit()
+
+    except Exception as e:
+        print("ERROR: " + str(api.recent_request))
+        raise e
+
+
+def fetch_taiko():
+    """
+    integrate functions among fetch users' ranking, users' bp, ranked beatmaps and top scores of ranked beatmaps
+    """
+    with repository.get_connection() as conn_:
+        User.create(conn_)
+    Beatmap.create(conn_)
+    Score.create(conn_)
+    Task.create(conn_)
+
+    try:
+        for country in [None, "US", "RU", "DE", "CA", "PL", "PH", "FR", "JP", "BR", "GB",
+                        "ID", "AU", "TW", "CL", "MY", "KR", "UA", "MX", "CN"]:
+            fetch_user_ranking(game_mode='taiko', variant="", country=country)
+
+        fetch_ranked_beatmaps(1)
+        fetch_best_performance(game_mode='taiko')
+        post_process_db_std()
+
+        conn = repository.get_connection()
+        for x in repository.select(conn, Beatmap.TABLE_NAME, [Beatmap.ID, Beatmap.MOD_STAR, Beatmap.MOD_MAX_PP]):
+            bid, mod_star, mod_max_pp = x
+            if mod_star == "{}":
+                mod_star, mod_max_pp = ensure_beatmap_attributes(bid, mod_star, mod_max_pp, "taiko")
                 repository.update(conn, Beatmap.TABLE_NAME, [{
                     Beatmap.MOD_STAR: json.dumps(mod_star, separators=(',', ':')),
                     Beatmap.MOD_MAX_PP: json.dumps(mod_max_pp, separators=(',', ':')),
