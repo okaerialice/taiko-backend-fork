@@ -9,6 +9,7 @@ import importlib.util
 import json
 import sqlite3
 import sys
+import tempfile
 import types
 import unittest
 from pathlib import Path
@@ -51,6 +52,20 @@ class FetchTaikoStructureTest(unittest.TestCase):
                     if values:
                         has_mode_filter = True
         self.assertTrue(has_mode_filter, "Beatmap select must filter GAME_MODE == 'taiko'")
+
+    def test_attribute_backfill_uses_batched_commits(self):
+        for fn_name in ("fetch_std", "fetch_taiko"):
+            fn = next(
+                node for node in self.tree.body
+                if isinstance(node, ast.FunctionDef) and node.name == fn_name
+            )
+            commits = [
+                node for node in ast.walk(fn)
+                if isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "commit"
+            ]
+            self.assertEqual(len(commits), 2, f"{fn_name} should commit every 50 rows and once at the end")
 
 
 class TaikoProviderTest(unittest.TestCase):
@@ -145,6 +160,42 @@ class TaikoConfigTest(unittest.TestCase):
         self.assertEqual(cfg["game_mode"], "taiko")
         self.assertGreater(cfg["embedding_size"], 0)
         self.assertTrue(cfg["ball_tree_path"].startswith("result/"))
+
+
+class PerformanceSettingsTest(unittest.TestCase):
+    def test_repository_connection_pragmas(self):
+        saved = sys.modules.get("numpy")
+        sys.modules["numpy"] = types.ModuleType("numpy")
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "taiko_repository_under_test", ROOT / "data" / "repository.py"
+            )
+            repo = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(repo)
+            with tempfile.TemporaryDirectory() as tmp:
+                conn = repo.get_connection(result_path=tmp)
+                try:
+                    pragma = lambda name: conn.execute(f"PRAGMA {name}").fetchone()[0]
+                    self.assertEqual(pragma("journal_mode").lower(), "wal")
+                    self.assertEqual(pragma("synchronous"), 1)  # NORMAL
+                    self.assertEqual(pragma("temp_store"), 2)  # MEMORY
+                    self.assertEqual(pragma("cache_size"), -65536)
+                    self.assertEqual(pragma("busy_timeout"), 30000)
+                finally:
+                    conn.close()
+        finally:
+            if saved is None:
+                sys.modules.pop("numpy", None)
+            else:
+                sys.modules["numpy"] = saved
+
+    def test_training_cache_enabled_for_user_and_beatmap(self):
+        source = (ROOT / "train_score_als_db.py").read_text(encoding="utf-8")
+        self.assertIn("cache.clear()", source)
+        self.assertIn("if cachable and key in cache:", source)
+        lines = [line.strip() for line in source.splitlines()]
+        self.assertEqual(sum(line.endswith("cachable=True)") for line in lines), 2)
+        self.assertEqual(sum(line.endswith("cachable=False)") for line in lines), 1)
 
 
 if __name__ == "__main__":

@@ -58,6 +58,12 @@ python tests/test_taiko_contract.py
 - `TaikoScoreDataProvider` 可正常导入，并将 osu / EZ / FL / HT 成绩排除、仅保留 taiko 成绩
 - `config/taiko.json` 的 `game_mode` 与关键字段
 
+## 性能改动
+
+- `data/repository.py::get_connection()`：启用 SQLite `WAL`、`synchronous=NORMAL`、`temp_store=MEMORY`、64 MiB 页缓存与 30s `busy_timeout`
+- `data_fetcher.fetch_std` / `fetch_taiko`：回填 Mod 属性时每 50 条提交一次，末尾补提交
+- `train_score_als_db.train_score_by_als()`：user / beatmap 训练样本启用跨 epoch 缓存（每轮训练开始 `cache.clear()`；`cachable=False` 的 mod 训练不读缓存，避免键冲突）
+
 ## 已知待办
 
 - [ ] 安装依赖与 `osu-tools`，用真实凭据 + 小样本跑通一次 `pipeline.py config/taiko.json`

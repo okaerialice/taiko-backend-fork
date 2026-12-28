@@ -26,13 +26,22 @@ def db_to_np(text):
     return np.load(out)
 
 
+def _configure_connection(conn: sqlite3.Connection) -> sqlite3.Connection:
+    """Apply SQLite performance pragmas (safe for local training DB)."""
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA synchronous = NORMAL")
+    conn.execute("PRAGMA temp_store = MEMORY")
+    conn.execute("PRAGMA cache_size = -65536")  # 64 MiB page cache
+    conn.execute("PRAGMA busy_timeout = 30000")
+    return conn
+
+
 def get_connection(deploy=False, result_path="result"):
     if not os.path.isdir(result_path):
         os.makedirs(result_path)
-    if deploy:
-        return sqlite3.Connection(os.path.join(result_path, "data_deploy.db"))
-    else:
-        return sqlite3.Connection(os.path.join(result_path, "data.db"))
+    filename = "data_deploy.db" if deploy else "data.db"
+    conn = sqlite3.connect(os.path.join(result_path, filename), timeout=30.0)
+    return _configure_connection(conn)
 
 
 def execute_sql(conn: sqlite3.Connection, sql: str, parameters: Iterable = None):

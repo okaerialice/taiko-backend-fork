@@ -775,6 +775,7 @@ def fetch_std():
         post_process_db_std()
 
         conn = repository.get_connection()
+        pending = 0
         for x in repository.select(conn, Beatmap.TABLE_NAME, [Beatmap.ID, Beatmap.MOD_STAR, Beatmap.MOD_MAX_PP]):
             bid, mod_star, mod_max_pp = x
             if mod_star == "{}":
@@ -786,7 +787,12 @@ def fetch_std():
                     Beatmap.ID: bid
                 }])
                 print(bid, mod_star, mod_max_pp)
-                conn.commit()
+                pending += 1
+                if pending >= 50:
+                    conn.commit()
+                    pending = 0
+        if pending:
+            conn.commit()
 
     except Exception as e:
         print("ERROR: " + str(api.recent_request))
@@ -813,6 +819,7 @@ def fetch_taiko():
         post_process_db_std()
 
         conn = repository.get_connection()
+        pending = 0
         for x in repository.select(conn, Beatmap.TABLE_NAME, [Beatmap.ID, Beatmap.MOD_STAR, Beatmap.MOD_MAX_PP],
                                    where={Beatmap.GAME_MODE: 'taiko'}):
             bid, mod_star, mod_max_pp = x
@@ -825,7 +832,12 @@ def fetch_taiko():
                     Beatmap.ID: bid
                 }])
                 print(bid, mod_star, mod_max_pp)
-                conn.commit()
+                pending += 1
+                if pending >= 50:
+                    conn.commit()
+                    pending = 0
+        if pending:
+            conn.commit()
 
     except Exception as e:
         print("ERROR: " + str(api.recent_request))
