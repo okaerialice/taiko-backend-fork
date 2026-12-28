@@ -12,7 +12,7 @@ class TaikoScoreDataProvider(STDScoreDataProvider):
     osu!taiko shares the HD/HR/DT bitmask, 1,000,000 score scale and PP
     normalization of osu!standard, so all ALS sampling logic is inherited.
     The only difference is that temporary indexed tables are restricted to
-    taiko scores (and do not filter out Flashlight, which taiko does not have).
+    taiko scores (and exclude Flashlight scores, matching the std provider).
     """
 
     def __init__(self, weights: ScoreModelWeight, config: NetworkConfig,
@@ -20,7 +20,7 @@ class TaikoScoreDataProvider(STDScoreDataProvider):
         super().__init__(weights, config, connection, online=online)
         if not online:
             with connection:
-                mode_filter = f"WHERE {Score.GAME_MODE} == 'taiko' AND NOT {Score.IS_EZ} AND NOT {Score.IS_HT} "
+                mode_filter = f"WHERE {Score.GAME_MODE} == 'taiko' AND NOT {Score.IS_EZ} AND NOT {Score.IS_FL} AND NOT {Score.IS_HT} "
                 for table_name, order_by in [("Score_b", f"({Score.BEATMAP_ID} / 1000)"),
                                              ("Score_u", f"({Score.USER_ID} / 1000)")]:
                     connection.execute(f"DROP TABLE IF EXISTS {table_name}")
