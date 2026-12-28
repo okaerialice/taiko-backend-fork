@@ -16,7 +16,7 @@
 
 修改：
 
-- `data_fetcher.py`：`fetch_std` / `fetch_taiko` 合并为 `fetch_mode(game_mode, mode_int, ...)`（保留原函数为薄封装），支持 `countries` / `max_page` / `max_best_users` / `max_maps` / `skip_attributes` 小样本参数；`ensure_beatmap_attributes` 支持 `mode="taiko"`；`parse_beatmap_data` / 后处理兼容 taiko；回填 Mod 属性时只查询 taiko 谱面；排行榜请求在 `variant` 为空时不再发送该参数（否则 API 返回 422）
+- `data_fetcher.py`：`fetch_std` / `fetch_taiko` 合并为 `fetch_mode(game_mode, mode_int, ...)`（保留原函数为薄封装），支持 `countries` / `max_page` / `max_best_users` / `max_maps` / `skip_attributes` 小样本参数；`ensure_beatmap_attributes` 支持 `mode="taiko"` 并改为适配新版 osu-tools CLI（按 `TAIKO_MODS` / `STD_MODS` 逐组合调用 `simulate <mode> <file> [-m MOD ...] -j`，解析单个 JSON 对象；兼容 DB 中的 JSON 字符串入参；回填循环单图失败不再中断整批）；`parse_beatmap_data` / 后处理兼容 taiko；回填 Mod 属性时只查询 taiko 谱面；排行榜请求在 `variant` 为空时不再发送该参数（否则 API 返回 422）
 - `data/data_process.py`：Mod embedding 初始化与 beatmap embedding 分支兼容 taiko
 - `osu_utils.py`：新增 `TAIKO_MODS`；`get_user_bp` 兼容 taiko
 - `pipeline.py` / `recommender.py` / `train_score_als_db.py` / `score/__init__.py` / `recommend/__init__.py`：接入 taiko 分支
@@ -24,8 +24,8 @@
 ## 模型口径说明
 
 - **PP 预测**：`STDPP` 并不套用 osu!std 的 PP 公式，而是用 ALS 嵌入预测「相对 Modded 最大 PP 的归一化比值」，`pred_pp = ratio × max_pp`；`max_pp` 来自 `osu-tools simulate <mode>` 对每个 Mod 组合的模拟结果（存储在 `Beatmap.MOD_MAX_PP`）。因此 `TaikoPP` 继承 `STDPP` 是当前架构下的预期做法。
-- **Mod 组合**：`osu-tools simulate <mode> ... -m DT -m HD -m HR` 预期枚举 8 个 Mod 组合（NM / HD / HR / DT / HDHR / HDDT / HRDT / HDHRDT），与 `TAIKO_MODS` 的 8 个键对应。**这一点尚未用真实 `osu-tools` 输出验证**，第一次实跑时请先确认 `result/cache` 与 `Beatmap.MOD_STAR` / `MOD_MAX_PP` 的键是否齐全。
-- **通过率核**：`train_pass_kernel` 的邻居 SQL 已按 `config.game_mode` 过滤，taiko 可直接复用。
+- **Mod 组合**：`ensure_beatmap_attributes` 按 `TAIKO_MODS` 的 8 个 Mod 组合（NM / HD / HR / DT / HDHR / HDDT / HRDT / HDHRDT）逐个调用 `simulate <mode> <file> [-m MOD ...] -j`，每次调用只算一个组合并返回单个 camelCase JSON 对象。**已用真实 osu-tools 验证**（ppy/osu-tools master `d75057e`，osu.Game 2026.1203.0，.NET 10）：8 个键齐全，NM 星数与 osu! API 的 `star` 差 ≤ 5e-5。注意旧版 osu-tools 的 `-p` + 一次 `-m DT -m HD -m HR` 枚举全部组合的用法在当前 master 已不支持，本仓库的调用已改为循环方式。
+- **通过率核**：`train_pass_kernel` 的邻居 SQL 已按 `config.game_mode` 过滤，taiko 可直接复用。注意 `n_neighbors=150` 是写死的，用户数不足 150 时 `construct_nearest_neighbor` 会直接抛 `ValueError`。
 
 ## 运行前置
 
@@ -35,7 +35,7 @@
 pip install -r requirements.txt
 ```
 
-2. 安装 .NET 6 SDK，并 clone / build [ppy/osu-tools](https://github.com/ppy/osu-tools/)；在 `data/secret.json` 的 `osu_tools_command` 中填入命令（参照 `data/secret.json.example`）。
+2. 安装与当前 [ppy/osu-tools](https://github.com/ppy/osu-tools/) master 匹配的 .NET SDK（当前 master 目标框架为 `net10.0`；旧版本曾用 .NET 6），clone 后 `dotnet build PerformanceCalculator/PerformanceCalculator.csproj -c Release`；在 `data/secret.json` 的 `osu_tools_command` 中直接指向编译产物以获得最快启动：`["dotnet", "<path>/PerformanceCalculator/bin/Release/net10.0/PerformanceCalculator.dll"]`（参照 `data/secret.json.example`）。
 
 3. 准备 `data/secret.json`（从 `data/secret.json.example` 复制并填写 osu! OAuth 应用信息）；**该文件与 `result/` 下的数据库均已被 `.gitignore` 忽略，切勿提交**。上游说明提到拉取 DT/HT/国家榜可能需要 osu! supporter 账号。
 
@@ -52,10 +52,11 @@ python -m py_compile data_fetcher.py score/taiko_provider.py recommend/taiko_pp_
 python tests/test_taiko_contract.py
 ```
 
-`tests/test_taiko_contract.py` 用标准库与内存 SQLite 覆盖：
+`tests/test_taiko_contract.py` 用标准库与内存 SQLite 覆盖（14 项全部通过）：
 
 - `fetch_taiko()` 初始化数据库连接时四个 `create` 调用都在 `with` 块内，且回填星数时按 `game_mode='taiko'` 过滤
 - `TaikoScoreDataProvider` 可正常导入，并将 osu / EZ / FL / HT 成绩排除、仅保留 taiko 成绩
+- `ensure_beatmap_attributes` 按新版 osu-tools CLI 对 8 个 Mod 组合逐个调用 `simulate ... -j`（单组合、无 `-p`、临时文件清理、完整缓存跳过、部分缓存只补缺失、单对象/旧列表 JSON 解析）
 - `config/taiko.json` 的 `game_mode` 与关键字段
 
 ## 性能改动
@@ -66,8 +67,8 @@ python tests/test_taiko_contract.py
 
 ## 已知待办
 
-- [ ] 安装依赖与 `osu-tools`，用真实凭据 + 小样本跑通一次 `pipeline.py config/taiko.json`
-- [ ] 实测确认 `osu-tools simulate taiko` 的返回结构、8 个 Mod 组合键与 `max_pp` 数值
+- [ ] 安装依赖与 `osu-tools`，用真实凭据 + 小样本跑通一次 `pipeline.py config/taiko.json`（小样本的 fetch → ALS → 计数 → kNN 已单独验证通过；`pipeline.py` 末尾的 FTS4 / `VACUUM` / 部署库复制与全量规模尚未实跑）
+- [x] 实测确认 `osu-tools simulate taiko` 的返回结构、8 个 Mod 组合键与 `max_pp` 数值（2026-12-28：真实 osu-tools 与 API star 差 ≤ 5e-5，2513 个组合全部计算成功）
 - [ ] 补真实数据单测（PP 预测、通过率核、推荐排序）
 - [ ] 清理 std 命名（`post_process_db_std`、日志 `[Rank-std]` 等）并合并 `fetch_std` / `fetch_taiko` 重复代码
 - [ ] 评估 `STDScoreDataProvider` 在线训练路径（`online=True`）与 taiko 的兼容性
