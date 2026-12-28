@@ -232,6 +232,37 @@ class PerformanceSettingsTest(unittest.TestCase):
         self.assertEqual(sum(line.endswith("cachable=True)") for line in lines), 2)
         self.assertEqual(sum(line.endswith("cachable=False)") for line in lines), 1)
 
+    def test_close_all_connections_and_deploy_order(self):
+        saved = sys.modules.get("numpy")
+        sys.modules["numpy"] = types.ModuleType("numpy")
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "taiko_repository_under_test", ROOT / "data" / "repository.py"
+            )
+            repo = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(repo)
+            with tempfile.TemporaryDirectory() as tmp:
+                conn = repo.get_connection(result_path=tmp)
+                self.assertIn(conn, repo._OPEN_CONNECTIONS)
+                repo.close_all_connections()
+                self.assertEqual(repo._OPEN_CONNECTIONS, [])
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    conn.execute("SELECT 1")
+            source = (ROOT / "pipeline.py").read_text(encoding="utf-8")
+            deploy_block = source[source.index('register_log_output("deploy")'):]
+            self.assertIn("PRAGMA wal_checkpoint(TRUNCATE)", deploy_block)
+            self.assertIn("repository.close_all_connections()", deploy_block)
+            self.assertLess(
+                deploy_block.index("repository.close_all_connections()"),
+                deploy_block.index("shutil.move(training_db_file, deploy_db_file)"),
+                "connections must be closed before the database files are renamed",
+            )
+        finally:
+            if saved is None:
+                sys.modules.pop("numpy", None)
+            else:
+                sys.modules["numpy"] = saved
+
 
 class EnsureBeatmapAttributesTest(unittest.TestCase):
     """ensure_beatmap_attributes must drive the current osu-tools CLI.

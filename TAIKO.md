@@ -19,7 +19,8 @@
 - `data_fetcher.py`：`fetch_std` / `fetch_taiko` 合并为 `fetch_mode(game_mode, mode_int, ...)`（保留原函数为薄封装），支持 `countries` / `max_page` / `max_best_users` / `max_maps` / `skip_attributes` 小样本参数；`ensure_beatmap_attributes` 支持 `mode="taiko"` 并改为适配新版 osu-tools CLI（按 `TAIKO_MODS` / `STD_MODS` 逐组合调用 `simulate <mode> <file> [-m MOD ...] -j`，解析单个 JSON 对象；兼容 DB 中的 JSON 字符串入参；回填循环单图失败不再中断整批）；`parse_beatmap_data` / 后处理兼容 taiko；回填 Mod 属性时只查询 taiko 谱面；排行榜请求在 `variant` 为空时不再发送该参数（否则 API 返回 422）
 - `data/data_process.py`：Mod embedding 初始化与 beatmap embedding 分支兼容 taiko
 - `osu_utils.py`：新增 `TAIKO_MODS`；`get_user_bp` 兼容 taiko
-- `pipeline.py` / `recommender.py` / `train_score_als_db.py` / `score/__init__.py` / `recommend/__init__.py`：接入 taiko 分支
+- `pipeline.py` / `recommender.py` / `train_score_als_db.py` / `score/__init__.py` / `recommend/__init__.py`：接入 taiko 分支；`pipeline.py` 的 deploy 阶段在 `VACUUM` 后执行 `PRAGMA wal_checkpoint(TRUNCATE)`，移动/重命名数据库文件前调用 `repository.close_all_connections()`，以适配 Windows（打开的 SQLite 连接会令 `shutil.move(data.db → data_deploy.db)` 报 WinError 32；Python 3.13 的 sqlite3 语句缓存形成引用环，连接不能只靠作用域释放）
+- `data/repository.py`：登记 `get_connection()` 打开的所有连接，新增 `close_all_connections()`
 
 ## 模型口径说明
 
@@ -52,11 +53,12 @@ python -m py_compile data_fetcher.py score/taiko_provider.py recommend/taiko_pp_
 python tests/test_taiko_contract.py
 ```
 
-`tests/test_taiko_contract.py` 用标准库与内存 SQLite 覆盖（14 项全部通过）：
+`tests/test_taiko_contract.py` 用标准库与内存 SQLite 覆盖（15 项全部通过）：
 
 - `fetch_taiko()` 初始化数据库连接时四个 `create` 调用都在 `with` 块内，且回填星数时按 `game_mode='taiko'` 过滤
 - `TaikoScoreDataProvider` 可正常导入，并将 osu / EZ / FL / HT 成绩排除、仅保留 taiko 成绩
 - `ensure_beatmap_attributes` 按新版 osu-tools CLI 对 8 个 Mod 组合逐个调用 `simulate ... -j`（单组合、无 `-p`、临时文件清理、完整缓存跳过、部分缓存只补缺失、单对象/旧列表 JSON 解析）
+- `close_all_connections()` 会显式关闭所有连接，且 `pipeline.py` 在重命名数据库文件前先调用它
 - `config/taiko.json` 的 `game_mode` 与关键字段
 
 ## 性能改动
@@ -67,7 +69,7 @@ python tests/test_taiko_contract.py
 
 ## 已知待办
 
-- [ ] 安装依赖与 `osu-tools`，用真实凭据 + 小样本跑通一次 `pipeline.py config/taiko.json`（小样本的 fetch → ALS → 计数 → kNN 已单独验证通过；`pipeline.py` 末尾的 FTS4 / `VACUUM` / 部署库复制与全量规模尚未实跑）
+- [x] 安装依赖与 `osu-tools`，用真实凭据 + 小样本跑通一次 `pipeline.py config/taiko.json`（2026-12-28：小样本 150 用户 / 1752 谱面 / 10249 成绩，8.1 秒走完 backup → fetch → ALS → 计数 → kNN → FTS4 → VACUUM → 部署，产物 `result/data_deploy.db` 与 `result/ball-tree-taiko.pkl` 校验完整；全量规模未跑）
 - [x] 实测确认 `osu-tools simulate taiko` 的返回结构、8 个 Mod 组合键与 `max_pp` 数值（2026-12-28：真实 osu-tools 与 API star 差 ≤ 5e-5，2513 个组合全部计算成功）
 - [ ] 补真实数据单测（PP 预测、通过率核、推荐排序）
 - [ ] 清理 std 命名（`post_process_db_std`、日志 `[Rank-std]` 等）并合并 `fetch_std` / `fetch_taiko` 重复代码

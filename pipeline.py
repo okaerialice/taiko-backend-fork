@@ -106,25 +106,34 @@ if __name__ == "__main__":
             # VACCUM database for saving server disk space
             print("VACCUM")
             conn.execute("VACUUM")
+            # With WAL journaling the latest pages may still live in data.db-wal;
+            # flush them into the main file before it is copied / renamed.
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
-            print("Copy back")
-            # copy back database for the next training
-            shutil.copyfile(training_db_file, training_db_file + "_tmp")
+        # Close every connection before touching the files: Windows refuses to
+        # rename or delete a database file that is still open (WinError 32), and
+        # sqlite3 connections can stay open in reference cycles even after their
+        # last reference is dropped.
+        repository.close_all_connections()
 
-            print("Deploy")
-            # Fast deploy by directly moving
-            shutil.move(training_db_file, deploy_db_file)
-            shutil.move(training_db_file + "_tmp", training_db_file)
-            shutil.move(config.ball_tree_path_train, config.ball_tree_path)
+        print("Copy back")
+        # copy back database for the next training
+        shutil.copyfile(training_db_file, training_db_file + "_tmp")
 
-            try:
-                from post_process import finish
-            except ImportError:
-                def finish():
-                    pass
-            finish()
+        print("Deploy")
+        # Fast deploy by directly moving
+        shutil.move(training_db_file, deploy_db_file)
+        shutil.move(training_db_file + "_tmp", training_db_file)
+        shutil.move(config.ball_tree_path_train, config.ball_tree_path)
 
-            print("Finish!")
+        try:
+            from post_process import finish
+        except ImportError:
+            def finish():
+                pass
+        finish()
+
+        print("Finish!")
 
     except Exception:
         import traceback
