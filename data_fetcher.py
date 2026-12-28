@@ -799,9 +799,9 @@ def fetch_taiko():
     """
     with repository.get_connection() as conn_:
         User.create(conn_)
-    Beatmap.create(conn_)
-    Score.create(conn_)
-    Task.create(conn_)
+        Beatmap.create(conn_)
+        Score.create(conn_)
+        Task.create(conn_)
 
     try:
         for country in [None, "US", "RU", "DE", "CA", "PL", "PH", "FR", "JP", "BR", "GB",
