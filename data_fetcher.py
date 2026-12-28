@@ -813,7 +813,8 @@ def fetch_taiko():
         post_process_db_std()
 
         conn = repository.get_connection()
-        for x in repository.select(conn, Beatmap.TABLE_NAME, [Beatmap.ID, Beatmap.MOD_STAR, Beatmap.MOD_MAX_PP]):
+        for x in repository.select(conn, Beatmap.TABLE_NAME, [Beatmap.ID, Beatmap.MOD_STAR, Beatmap.MOD_MAX_PP],
+                                   where={Beatmap.GAME_MODE: 'taiko'}):
             bid, mod_star, mod_max_pp = x
             if mod_star == "{}":
                 mod_star, mod_max_pp = ensure_beatmap_attributes(bid, mod_star, mod_max_pp, "taiko")
