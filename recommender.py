@@ -353,6 +353,13 @@ def main(argv=None):
 
     argv = sys.argv[1:] if argv is None else list(argv)
     modes = {"osu": test_std, "taiko": test_taiko, "mania": test_mania}
+    if (len(argv) == 2 and argv[0] == "taiko") or (len(argv) == 1 and argv[0] not in modes and False):
+        print(
+            "[scope notice] osu!taiko model is validated on and intended ONLY for high-skill "
+            "(top-leaderboard) players. Mid/low-PP profiles often have zero map-pool overlap and "
+            "receive overestimated high-star picks. / 使用提醒：本 taiko 模型仅面向高段位玩家验证与服务，"
+            "中低段位玩家查询结果会严重高估实力，请勿参考。"
+        )
     if len(argv) == 2 and argv[0] in modes:
         modes[argv[0]](argv[1])
     elif len(argv) == 1 and argv[0] not in modes:
