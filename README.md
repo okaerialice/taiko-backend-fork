@@ -1,21 +1,13 @@
-# AlphaOsu!
+# AlphaOsu! — taiko 实验性 fork
 
-> **个人实验性 fork**：本仓库在上游基础上实验性加入 osu!taiko 支持（**未完成端到端验证**）。
+> **个人实验性 fork**：本仓库在上游 AlphaOSU/AlphaOSU 基础上实验性加入 osu!taiko 支持
+> （**尚未完成端到端验证**）。
 > taiko 改动清单、运行方式与已知限制见 **[TAIKO.md](TAIKO.md)**。
-> 上游仓库未附带 License，本 fork 仅作个人研究备查，不授予再分发许可。
+> 上游仓库未附带 License，本 fork 仅作个人研究备查，**不授予任何再分发许可**。
+>
+> 上游项目作者：Keytoyze（原始实现）。上游最后提交于 2024-09-01，此后停更。
 
-[![](https://img.shields.io/endpoint?color=blue&url=https%3A%2F%2Falphaosu.keytoix.vip%2Fapi%2Fstatistics%3Ftype%3Duser)](https://alphaosu.keytoix.vip/)
-[![](https://img.shields.io/endpoint?color=orange&url=https%3A%2F%2Falphaosu.keytoix.vip%2Fapi%2Fstatistics%3Ftype%3Drecommend)](https://alphaosu.keytoix.vip/)
-[![](https://img.shields.io/endpoint?color=green&url=https%3A%2F%2Falphaosu.keytoix.vip%2Fapi%2Fstatistics%3Ftype%3Dusage)](https://alphaosu.keytoix.vip/)
-[![](https://img.shields.io/discord/1021343109398937610?label=discord&logo=discord&style=social)](https://discord.gg/H5VzJxeK4F)
-
-Using advanced machine learning technology to help you farm PP in [osu!](https://osu.ppy.sh/) .
-
-
-Link: https://alphaosu.keytoix.vip/
-
-**PR is welcome!**
-
+Using advanced machine learning technology to help you farm PP in [osu!](https://osu.ppy.sh/).
 
 ## Setup environment
 
@@ -61,7 +53,18 @@ python pipeline.py
 - train the pass model: `train_pass_kernel.py`
 - inference: `recommender.py`
 
+## Tests
 
-## About
+```bash
+python tests/test_taiko_contract.py    # 15 项契约测试，纯标准库，无需安装依赖
+```
 
-Please visit https://alphaosu.keytoix.vip/about for more details about the algorithm.
+CI（`.github/workflows/ci.yml`）在每次 push 与 PR 上自动执行这组测试。
+
+真实数据测试（`tests/test_taiko_real_data.py`，7 项）需要完整依赖与训练产物，
+在 CI 中会自动 skip：
+
+```bash
+pip install -r requirements.txt
+python tests/test_taiko_real_data.py
+```
