@@ -28,7 +28,7 @@
 
 - **PP 预测**：`STDPP` 并不套用 osu!std 的 PP 公式，而是用 ALS 嵌入预测「相对 Modded 最大 PP 的归一化比值」，`pred_pp = ratio × max_pp`；`max_pp` 来自 `osu-tools simulate <mode>` 对每个 Mod 组合的模拟结果（存储在 `Beatmap.MOD_MAX_PP`）。因此 `TaikoPP` 继承 `STDPP` 是当前架构下的预期做法。
 - **Mod 组合**：`ensure_beatmap_attributes` 按 `TAIKO_MODS` 的 8 个 Mod 组合（NM / HD / HR / DT / HDHR / HDDT / HRDT / HDHRDT）逐个调用 `simulate <mode> <file> [-m MOD ...] -j`，每次调用只算一个组合并返回单个 camelCase JSON 对象。**已用真实 osu-tools 验证**（ppy/osu-tools master `d75057e`，osu.Game 2026.1203.0，.NET 10）：8 个键齐全，NM 星数与 osu! API 的 `star` 差 ≤ 5e-5。注意旧版 osu-tools 的 `-p` + 一次 `-m DT -m HD -m HR` 枚举全部组合的用法在当前 master 已不支持，本仓库的调用已改为循环方式。
-- **通过率核**：`train_pass_kernel` 的邻居 SQL 已按 `config.game_mode` 过滤，taiko 可直接复用。注意 `n_neighbors=150` 是写死的，用户数不足 150 时 `construct_nearest_neighbor` 会直接抛 `ValueError`。
+- **通过率核**：`train_pass_kernel` 的邻居 SQL 已按 `config.game_mode` 过滤，taiko 可直接复用。`n_neighbors` 上限为 150，经 `train_utils.resolve_n_neighbors(n_samples, requested=150)` 自适应收缩到 `min(150, 用户数)`（`train_utils.py` 为纯标准库模块，已纳入契约测试；`estimate_pass_probability` 的三分位去距离索引也对少于 4 邻居的情况做了夹取保护）。
 
 ## 运行前置
 
@@ -94,6 +94,19 @@ python tools/apply_mod_attributes.py
 - 默认 `--db result/data.db`、`--results result/mod_attributes.jsonl`、`--cache-dir result/cache/maps`；可用 `--limit N` 做小批量测试
 - osu-tools 命令优先级：`--dotnet` / `--calculator` 显式传入 → `data/secret.json` 的 `osu_tools_command`（`[dotnet, PerformanceCalculator.dll]` 形式）
 - 中断后重跑会自动跳过 JSONL 里已有的 `(bid, mod)`；`simulate` 失败会重试一次并计入失败数（退出码 1）；`apply_mod_attributes.py` 会统计 complete(8) / partial / missing 并在结束前打印样例校验值
+
+### 扩样本实验脚本（`tools/`，仓库内自包含）
+
+原先散落在工作区根目录的临时脚本已整理为仓库内 `tools/` 版本（全部按 `__file__` 定位仓库根，不含任何机器绝对路径，也不硬编码凭据路径；凭据优先读 `OSU_CLIENT_ID` / `OSU_CLIENT_SECRET` 环境变量，否则读 git-ignored 的 `data/secret.json`）：
+
+- `tools/scale_runtime.py`：公共运行时。安装**非交互式 client-credentials token 管理器**（自动在过期前刷新并原子写 `auth.json`，避免 `data/api.py` 在无 `refresh_token` 时调用 `input()` 挂死后台任务），并将 `REQUEST_MIN_INTERVAL` 调为默认 `0.35s`（上游默认 1s）。
+- `tools/fetch_taiko_scale.py`：有界样本抓取（默认 `skip_attributes=True`，不在抓取主循环里串行跑 osu-tools）。示例：
+  ```bash
+  python tools/fetch_taiko_scale.py --target-users 1000 --max-maps 10 --interval 0.35
+  ```
+  （排行榜每页 50 人，`max_page` 为上界页码、默认按 `ceil(target_users/50)+1` 自动计算；抓完用并发 `tools/fill_mod_attributes.py` + `tools/apply_mod_attributes.py` 回填属性。）
+- `tools/run_pipeline_scale.py`：用 `runpy` 原样执行 `pipeline.py` 的训练 / kNN / FTS / VACUUM / deploy 步骤（默认 `--skip-fetch` 把 `fetch_taiko` 替换为 no-op，避免重复抓取和慢速串行属性回填；传 `--fetch` 则走有界抓取）。开跑前自动做 **`MOD_MAX_PP` 覆盖校验与修复**（补齐 `Score` 非 EZ/FL/HT 样本里每个 `(谱面, Mod)` 键，防 `provide_user_data` 抛 `KeyError`），结束后校验部署库嵌入行数与文件更新时间，若上游 `pipeline.py` 吞掉异常未产出新部署库则返回非零退出码。
+- `tools/run_recommender_smoke.py`：在 `data_deploy.db` 的**临时副本**上做推理冒烟与收敛报告（不改动真实产物）：输出 `ModEmbedding` 各 Mod 的 `alpha` 与嵌入范数、不同段位用户的 `base_star_median` 与 NM/DT/HD/HR 推荐 Top20 的平均星数 / 破纪录率 / 通过率、以及 `predict_score_std` 是否仍返回 `None`。
 
 ## 命令行运行推荐报告（`recommender.py`）
 

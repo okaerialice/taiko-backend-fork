@@ -433,5 +433,42 @@ class EnsureBeatmapAttributesTest(unittest.TestCase):
         self.assertEqual(self.mod._parse_osu_tools_json('warning\n{"a": 2}'), {"a": 2})
 
 
+class NearestNeighborsContractTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("train_utils", ROOT / "train_utils.py")
+        cls.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.mod)
+
+    def test_resolve_n_neighbors_small_and_large_samples(self):
+        f = self.mod.resolve_n_neighbors
+        self.assertEqual(f(1000), 150)
+        self.assertEqual(f(150), 150)
+        self.assertEqual(f(149), 149)
+        self.assertEqual(f(30), 30)
+        self.assertEqual(f(1), 1)
+        self.assertEqual(f(50, requested=20), 20)
+        with self.assertRaises(ValueError):
+            f(0)
+        with self.assertRaises(ValueError):
+            f(10, requested=0)
+
+    def test_pass_kernel_uses_adaptive_neighbors(self):
+        src = (ROOT / "train_pass_kernel.py").read_text(encoding="utf-8")
+        self.assertIn("resolve_n_neighbors(", src)
+        self.assertNotIn("NearestNeighbors(n_neighbors=150", src)
+
+
+class ScaleToolsContractTest(unittest.TestCase):
+    def test_tools_exist_and_have_no_hardcoded_machine_paths(self):
+        for name in ("scale_runtime.py", "fetch_taiko_scale.py", "run_pipeline_scale.py", "run_recommender_smoke.py"):
+            path = ROOT / "tools" / name
+            self.assertTrue(path.is_file(), f"missing {path}")
+            text = path.read_text(encoding="utf-8")
+            self.assertNotIn("C:/Users/", text)
+            self.assertNotIn("D:/", text)
+            compile(text, str(path), "exec")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
