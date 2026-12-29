@@ -56,7 +56,7 @@ python -m py_compile data_fetcher.py score/taiko_provider.py recommend/taiko_pp_
 python tests/test_taiko_contract.py
 ```
 
-`tests/test_taiko_contract.py` 用标准库与内存 SQLite 覆盖（20 项全部通过）：
+`tests/test_taiko_contract.py` 用标准库与内存 SQLite 覆盖（21 项全部通过）：
 
 - `fetch_taiko()` 初始化数据库连接时四个 `create` 调用都在 `with` 块内，且回填星数时按 `game_mode='taiko'` 过滤
 - `TaikoScoreDataProvider` 可正常导入，并将 osu / EZ / FL / HT 成绩排除、仅保留 taiko 成绩
@@ -107,6 +107,15 @@ python tools/apply_mod_attributes.py
   ```
   （排行榜每页 50 人，`max_page` 为上界页码、默认按 `ceil(target_users/50)+1` 自动计算；抓完用并发 `tools/fill_mod_attributes.py` + `tools/apply_mod_attributes.py` 回填属性。）
 - `tools/run_pipeline_scale.py`：用 `runpy` 原样执行 `pipeline.py` 的训练 / kNN / FTS / VACUUM / deploy 步骤（默认 `--skip-fetch` 把 `fetch_taiko` 替换为 no-op，避免重复抓取和慢速串行属性回填；传 `--fetch` 则走有界抓取）。开跑前自动做 **`MOD_MAX_PP` 覆盖校验与修复**（补齐 `Score` 非 EZ/FL/HT 样本里每个 `(谱面, Mod)` 键，防 `provide_user_data` 抛 `KeyError`），结束后校验部署库嵌入行数与文件更新时间，若上游 `pipeline.py` 吞掉异常未产出新部署库则返回非零退出码。
+- `tools/fetch_taiko_stratified.py`：按**实际 PP 分桶**的多国排行榜分层抽样抓取（osu! 全球榜只开前 1 万名，故从全球榜 + 12 个国家榜收集候选，按 PP 档位 + 国家多样性抽样，支持 `--exclude-uids` 留出未见过的冷启动测试账号、`--resume` 断点续抓、`--dry-run` 只看抽样计划）。抓完调 `data_fetcher.post_process_db_common` 回填 `Score.game_mode` / `cs`。示例：
+  ```bash
+  python tools/fetch_taiko_stratified.py --dry-run
+  python tools/fetch_taiko_stratified.py --interval 0.25
+  ```
+- `tools/check_taiko_coldstart.py`：在**临时副本**上做单人冷启动有效性验证（调用 `update_single_user` 后补齐该玩家新谱面的 Mod 属性，再输出 Top100 与有效谱面嵌入 α≠0 的重叠、BP 分布、NM/HD/HR/DT 推荐星数/预测 PP/通过率，可选 `--formula` 对照公式版站点）。不改动正式 `result/` 库。示例：
+  ```bash
+  python tools/check_taiko_coldstart.py --uid 18484921 --formula --json-out result/coldstart_18484921.json
+  ```
 - `tools/run_recommender_smoke.py`：在 `data_deploy.db` 的**临时副本**上做推理冒烟与收敛报告（不改动真实产物）：输出 `ModEmbedding` 各 Mod 的 `alpha` 与嵌入范数、不同段位用户的 `base_star_median` 与 NM/DT/HD/HR 推荐 Top20 的平均星数 / 破纪录率 / 通过率、以及 `predict_score_std` 是否仍返回 `None`。
 
 ## 命令行运行推荐报告（`recommender.py`）
@@ -161,7 +170,7 @@ python recommender.py mania 12345      # mania 报告；兼容旧写法 `python 
 - ALS 训练至第 **23 轮**后进入平台期并正常早停（对比 150 人时第 2 轮即早停）：user `r2_adj` 从 epoch 1 的 `0.2070` → epoch 2 `0.6642` → epoch 10 `0.8149` → epoch 20 `0.8385` → epoch 23 `0.8395`（MSE 约 `0.0342`）；beatmap `r2_adj` 稳定在 `~0.836`。
 - **8/8 Mod 嵌入全部训练完成**（`ModEmbedding.mod_embedding_alpha` 均 > 0）：NM 7.33、HD 5.75、HR 7.56、DT 7.54、HDHR 5.00、HDDT 4.13、HRDT 11.85、HDHRDT 2.22，嵌入向量范数均非零。
 - `predict_score_std` 不再返回 `None`：返回归一化预测比值与标准差（经 `map_osu_pp(..., real_to_train=False, max_pp)` 换算为 PP，例如某 796 PP 玩家某图预测比值 `0.751±0.185` 对应约 `626±1σ` 区间 PP）。
-- 测试：20 项纯标准库契约测试 + 7 项真实数据测试 = **27 项全部通过**（`tools/run_recommender_smoke.py` 在部署库临时副本上 smoke `rc=0`）。
+- 测试：21 项纯标准库契约测试 + 7 项真实数据测试 = **28 项全部通过**（`tools/run_recommender_smoke.py` 在部署库临时副本上 smoke `rc=0`）。
 
 **为达到收敛所做的代码修正（均已入库）**
 1. `train_pass_kernel.py` 固定 `n_neighbors=150` → `train_utils.resolve_n_neighbors` 自适应到用户数，且 `estimate_pass_probability` 的 3 分位索引对 `<4` 邻居做了保护。

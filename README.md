@@ -60,7 +60,7 @@ taiko 有界样本抓取 / 扩样本实验 / 推理冒烟脚本见 `tools/`（�
 ## Tests
 
 ```bash
-python tests/test_taiko_contract.py    # 20 项契约测试，纯标准库，无需安装依赖
+python tests/test_taiko_contract.py    # 21 项契约测试，纯标准库，无需安装依赖
 ```
 
 CI（`.github/workflows/ci.yml`）在每次 push 与 PR 上自动执行这组测试。
