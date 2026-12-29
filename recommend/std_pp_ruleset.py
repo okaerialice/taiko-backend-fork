@@ -170,9 +170,14 @@ class STDPP(PPRuleSet):
                 if len(beatmap_ids) != 0 and int(bid) not in beatmap_ids:
                     continue
                 mod_int = osu_utils.mods_to_db_key(required_mods)
-                max_pp = json.loads(mod_max_pp)[mod_int]
+                max_pp_dict = json.loads(mod_max_pp) if mod_max_pp else {}
+                star_dict = json.loads(mod_star) if mod_star else {}
+                # Partial attribute backfills may lack this mod key for a candidate map; skip safely.
+                if mod_int not in max_pp_dict or mod_int not in star_dict:
+                    continue
+                max_pp = max_pp_dict[mod_int]
                 pred_pp = osu_utils.map_osu_pp(pp_ratio, real_to_train=False, max_pp=max_pp)
-                star = json.loads(mod_star)[mod_int]
+                star = star_dict[mod_int]
                 count = count_dt if speed == 1 else count_nm
                 if max_star is not None:
                     if star > max_star:

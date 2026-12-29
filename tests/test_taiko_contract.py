@@ -458,6 +458,25 @@ class NearestNeighborsContractTest(unittest.TestCase):
         self.assertIn("resolve_n_neighbors(", src)
         self.assertNotIn("NearestNeighbors(n_neighbors=150", src)
 
+    def test_mod_sampling_clause_avoids_starving_rare_mods(self):
+        f = self.mod.mod_sampling_clause
+        # Rare mod pool (< 30 * 20 = 600 scores): no modulo subsampling -> all rows kept
+        self.assertEqual(f(254, 2), ("", []))
+        self.assertEqual(f(599, 3), ("", []))
+        # Common mod pool: 1/30 subsample preserved with parameterized epoch
+        sql_frag, params = f(32774, 2)
+        self.assertEqual(params, [2])
+        self.assertIn("% 30", sql_frag)
+        self.assertEqual(f(600, 3), ("AND score_id % 30 == ?", [3]))
+        self.assertEqual(f(100, 1, stride=1), ("", []))
+
+    def test_mod_provider_and_recall_guards(self):
+        prov_src = (ROOT / "score" / "std_provider.py").read_text(encoding="utf-8")
+        self.assertIn("mod_sampling_clause(", prov_src)
+        self.assertNotIn("% 30 == {epoch}\"", prov_src)
+        recall_src = (ROOT / "recommend" / "std_pp_ruleset.py").read_text(encoding="utf-8")
+        self.assertIn("if mod_int not in max_pp_dict or mod_int not in star_dict:", recall_src)
+
 
 class ScaleToolsContractTest(unittest.TestCase):
     def test_tools_exist_and_have_no_hardcoded_machine_paths(self):

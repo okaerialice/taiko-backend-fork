@@ -29,6 +29,7 @@
 - **PP 预测**：`STDPP` 并不套用 osu!std 的 PP 公式，而是用 ALS 嵌入预测「相对 Modded 最大 PP 的归一化比值」，`pred_pp = ratio × max_pp`；`max_pp` 来自 `osu-tools simulate <mode>` 对每个 Mod 组合的模拟结果（存储在 `Beatmap.MOD_MAX_PP`）。因此 `TaikoPP` 继承 `STDPP` 是当前架构下的预期做法。
 - **Mod 组合**：`ensure_beatmap_attributes` 按 `TAIKO_MODS` 的 8 个 Mod 组合（NM / HD / HR / DT / HDHR / HDDT / HRDT / HDHRDT）逐个调用 `simulate <mode> <file> [-m MOD ...] -j`，每次调用只算一个组合并返回单个 camelCase JSON 对象。**已用真实 osu-tools 验证**（ppy/osu-tools master `d75057e`，osu.Game 2026.1203.0，.NET 10）：8 个键齐全，NM 星数与 osu! API 的 `star` 差 ≤ 5e-5。注意旧版 osu-tools 的 `-p` + 一次 `-m DT -m HD -m HR` 枚举全部组合的用法在当前 master 已不支持，本仓库的调用已改为循环方式。
 - **通过率核**：`train_pass_kernel` 的邻居 SQL 已按 `config.game_mode` 过滤，taiko 可直接复用。`n_neighbors` 上限为 150，经 `train_utils.resolve_n_neighbors(n_samples, requested=150)` 自适应收缩到 `min(150, 用户数)`（`train_utils.py` 为纯标准库模块，已纳入契约测试；`estimate_pass_probability` 的三分位去距离索引也对少于 4 邻居的情况做了夹取保护）。
+- **Mod 训练抽样与 recall 健壮性（1000 人实验后修订）**：上游 `provide_mod_data` 固定 `score_id % 30 == epoch` 抽 1/30 样本，对稀有 Mod 组合（如 taiko `HD+HR+DT` 池仅约 250 条，1/30 抽样只剩 ~5 条 < `embedding_size` 下限）会导致该 Mod 永远返回 `None` 不训练。现由 `train_utils.mod_sampling_clause` 自适应：当 Mod 成绩池 `< 30 × embedding_size`（默认 600）时取消取模抽样、直接使用该 Mod 全量成绩，常见大 Mod 池维持原 1/30 抽样不变。同时 `recommend/std_pp_ruleset.py` 的 recall 后处理增加 `mod_int` 键存在性检查，部分属性回填（如只补了 `--scope scored`）时缺失该 Mod 属性的候选图会被安全跳过而不是抛 `KeyError`。
 
 ## 运行前置
 
