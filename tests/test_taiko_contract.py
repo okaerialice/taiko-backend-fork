@@ -453,6 +453,11 @@ class NearestNeighborsContractTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             f(10, requested=0)
 
+    def test_pass_kernel_guards_missing_neighbor_row(self):
+        src = (ROOT / "train_pass_kernel.py").read_text(encoding="utf-8")
+        self.assertIn("if not row or row[0] is None:", src)
+        self.assertIn("np.zeros(len(beatmap_ids)", src)
+
     def test_pass_kernel_uses_adaptive_neighbors(self):
         src = (ROOT / "train_pass_kernel.py").read_text(encoding="utf-8")
         self.assertIn("resolve_n_neighbors(", src)

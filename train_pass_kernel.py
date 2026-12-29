@@ -86,14 +86,20 @@ def estimate_pass_probability(uid, variant, beatmap_ids, speed, config: NetworkC
     @param is_hr: HR mod (std only)
     @return: probabilities for each beatmap id.
     """
-    cur_nbrs_ids, cur_nbrs_distance = repository.select(connection, UserEmbedding.TABLE_NAME,
-                                                        [UserEmbedding.NEIGHBOR_ID,
-                                                         UserEmbedding.NEIGHBOR_DISTANCE],
-                                                        where={
-                                                            UserEmbedding.USER_ID: uid,
-                                                            UserEmbedding.VARIANT: variant,
-                                                            UserEmbedding.GAME_MODE: config.game_mode
-                                                        }).fetchone()
+    row = repository.select(connection, UserEmbedding.TABLE_NAME,
+                            [UserEmbedding.NEIGHBOR_ID,
+                             UserEmbedding.NEIGHBOR_DISTANCE],
+                            where={
+                                UserEmbedding.USER_ID: uid,
+                                UserEmbedding.VARIANT: variant,
+                                UserEmbedding.GAME_MODE: config.game_mode
+                            }).fetchone()
+    if not row or row[0] is None:
+        # Unseen / low-sample users have no kNN neighbor row (their personal
+        # embedding was not fitted). Return conservative zero pass probability
+        # instead of crashing on None unpack.
+        return np.zeros(len(beatmap_ids), dtype=np.float32)
+    cur_nbrs_ids, cur_nbrs_distance = row
     cur_nbrs_ids = repository.db_to_np(cur_nbrs_ids)
     cur_nbrs_distance = repository.db_to_np(cur_nbrs_distance)
     # Remove the 3rd smaller neighbor distance when available; clamp index for <4 neighbors.

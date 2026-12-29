@@ -63,6 +63,27 @@ def main():
         conn.commit()
         print(f"[coldstart] uid={args.uid} update_single_user ok={ok} took={time.time()-t0:.1f}s", flush=True)
 
+        # update_single_user inserts new Beatmap rows with empty mod_star / mod_max_pp
+        # (SKIP_ATTRIBUTE_CALCULATION=True). Backfill only the played pairs on this
+        # temporary DB copy so osu_utils.get_user_bp / PPRecommender never KeyError.
+        sandbox_db = os.path.join(tmp, "result", "data.db").replace("\\", "/")
+        sandbox_res = os.path.join(tmp, "mod_attributes.jsonl").replace("\\", "/")
+        base_res = os.path.join(scale_runtime.REPO, "result", "mod_attributes.jsonl")
+        if os.path.isfile(base_res):
+            shutil.copy2(base_res, sandbox_res)
+        cache_dir = os.path.join(WS, ".tools", "mapcache").replace("\\", "/")
+        subprocess.run([
+            sys.executable, "-u", "tools/fill_mod_attributes.py",
+            "--db", sandbox_db, "--scope", "scored", "--jobs", "24",
+            "--download-workers", "12", "--cache-dir", cache_dir, "--results", sandbox_res,
+        ], cwd=scale_runtime.REPO, check=True)
+        subprocess.run([
+            sys.executable, "-u", "tools/apply_mod_attributes.py",
+            "--db", sandbox_db, "--results", sandbox_res,
+        ], cwd=scale_runtime.REPO, check=True)
+        repository.close_all_connections()
+        conn = repository.get_connection(deploy=False, result_path="result")
+
         score_rows = conn.execute(
             "SELECT DISTINCT beatmap_id FROM Score WHERE user_id=? AND game_mode='taiko'", (args.uid,)
         ).fetchall()
