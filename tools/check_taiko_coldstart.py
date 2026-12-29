@@ -71,7 +71,7 @@ def main():
         base_res = os.path.join(scale_runtime.REPO, "result", "mod_attributes.jsonl")
         if os.path.isfile(base_res):
             shutil.copy2(base_res, sandbox_res)
-        cache_dir = os.path.join(WS, ".tools", "mapcache").replace("\\", "/")
+        cache_dir = os.path.join(os.path.dirname(scale_runtime.REPO), ".tools", "mapcache").replace("\\", "/")
         subprocess.run([
             sys.executable, "-u", "tools/fill_mod_attributes.py",
             "--db", sandbox_db, "--scope", "scored", "--jobs", "24",
