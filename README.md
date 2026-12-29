@@ -1,8 +1,8 @@
 # AlphaOsu! — taiko 实验性 fork
 
 > **个人实验性 fork**：本仓库在上游 AlphaOSU/AlphaOSU 基础上实验性加入 osu!taiko 支持
-> （**小样本已跑通，全量规模尚未验证**）。
-> taiko 改动清单、运行方式与已知限制见 **[TAIKO.md](TAIKO.md)**。
+> （**150 用户小样本与 1000 用户规模均已跑通 pipeline；1000 用户下 ALS 已收敛、8/8 Mod 训练完成，推荐质量仍有候选池与排序口径局限，全量规模未跑**）。
+> taiko 改动清单、运行方式与实验结论见 **[TAIKO.md](TAIKO.md)**。
 > 上游仓库未附带 License，本 fork 仅作个人研究备查，**不授予任何再分发许可**。
 >
 > 上游项目作者：Keytoyze（原始实现）。上游最后提交于 2024-09-01，此后停更。
@@ -42,9 +42,13 @@ Please setup an osu oauth application to get `client_id`, `client_secret` and `r
 
 ## Run the whole pipeline
 
+`pipeline.py` 最后一个参数为配置文件路径（需显式传入）：
+
 ```bash
-python pipeline.py
+python pipeline.py config/taiko.json
 ```
+
+taiko 有界样本抓取 / 扩样本实验 / 推理冒烟脚本见 `tools/`（说明见 [TAIKO.md](TAIKO.md)「扩样本实验脚本」）。
 
 ## Struct
 
@@ -56,7 +60,7 @@ python pipeline.py
 ## Tests
 
 ```bash
-python tests/test_taiko_contract.py    # 15 项契约测试，纯标准库，无需安装依赖
+python tests/test_taiko_contract.py    # 20 项契约测试，纯标准库，无需安装依赖
 ```
 
 CI（`.github/workflows/ci.yml`）在每次 push 与 PR 上自动执行这组测试。

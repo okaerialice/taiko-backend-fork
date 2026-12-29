@@ -2,7 +2,7 @@
 
 本仓库是 [`AlphaOSU/AlphaOSU`](https://github.com/AlphaOSU/AlphaOSU) 的个人 fork，实验性加入 **osu!taiko** 支持。
 
-> **状态：小样本已跑通，全量规模尚未验证。** 代码路径已补齐并通过静态/契约检查，且已用真实凭据 + `osu-tools` + 小样本（150 用户 / 1752 谱面 / 10249 成绩）跑通完整 `pipeline.py` 训练与推荐；但**模型在该样本量下尚未收敛**，推荐结果不具参考价值，全量规模也未跑过。请勿用于生产或对外服务。
+> **状态：1000 用户规模下 ALS 已验证收敛、8/8 Mod 嵌入全部训练完成，推荐具备基本个性化；全量（数万用户）规模未跑，候选池广度与排序口径仍需打磨。** 详见下文「1000 用户规模实验结论（2026-12-29）」。请勿用于生产或对外服务。
 >
 > **许可提醒**：上游仓库未附带 License，本 fork 仅作个人研究备查，不授予任何再分发许可。
 
@@ -56,7 +56,7 @@ python -m py_compile data_fetcher.py score/taiko_provider.py recommend/taiko_pp_
 python tests/test_taiko_contract.py
 ```
 
-`tests/test_taiko_contract.py` 用标准库与内存 SQLite 覆盖（15 项全部通过）：
+`tests/test_taiko_contract.py` 用标准库与内存 SQLite 覆盖（20 项全部通过）：
 
 - `fetch_taiko()` 初始化数据库连接时四个 `create` 调用都在 `with` 块内，且回填星数时按 `game_mode='taiko'` 过滤
 - `TaikoScoreDataProvider` 可正常导入，并将 osu / EZ / FL / HT 成绩排除、仅保留 taiko 成绩
@@ -145,4 +145,32 @@ python recommender.py mania 12345      # mania 报告；兼容旧写法 `python 
 - [x] 补真实数据单测（PP 预测、通过率核、推荐排序）（2026-12-28：`tests/test_taiko_real_data.py` 7 项全通过）
 - [x] 清理 std 命名（`post_process_db_std` → `post_process_db_common`、日志 `[Rank-std]` → `[Rank]`、`TAIKO_MODS = dict(STD_MODS)`）
 - [x] 评估 `STDScoreDataProvider` 在线训练路径（`online=True`）与 taiko 的兼容性（2026-12-28：在线 provider + `train_personal_embedding_online` 在样本库实测通过，详见上文；同时补了在线分支的 `game_mode` 过滤）
-- [ ] 在更大样本上复跑 pipeline，验证训练收敛与推荐质量（当前 150 用户样本下 `r2_adj` 被统计下限过滤 → 第 2 轮即早停、mod 嵌入未训练、`predict_score_std` 因 mod alpha=0 返回 None）
+- [x] 在更大样本（1000 用户）上复跑 pipeline，验证训练收敛与推荐质量（2026-12-29 完成，结论见下节；150 用户小样本下第 2 轮早停、Mod 未训练的问题在 1000 用户规模下消失）
+- [ ] 改善候选池广度与排序质量（候选池目前来自前 1000 高玩 Top100，热门 farm 图集中度高；部分玩家 NM 预测低于其 BP 门槛导致 `pp_gain_expect=0`，未游玩图 `break_prob` 常为 1.0）
+
+## 1000 用户规模实验结论（2026-12-29 实测）
+
+环境：本机 Windows + Python 3.13 + `.NET 10` osu-tools；凭据来自本地 `data/secret.json`（client credentials）；使用仓库 `tools/` 脚本执行，未修改公开站点代码。
+
+**样本与耗时**
+- 抓取（`tools/fetch_taiko_scale.py --target-users 1000 --max-page 21 --max-maps 10 --interval 0.35`）：406 秒完成；库内 **1,000 个用户（953 人有成绩）、5,703 张谱面、95,110 条成绩**（其中非 EZ/FL/HT 可用于训练的谱面≥20 条门槛由 150 人时的 **121 张**增至 **999 张**）。
+- 属性回填（`tools/fill_mod_attributes.py`）：共 45,624 个 `谱面×8 Mod` 组合，`result/mod_attributes.jsonl` 断点文件（累计 19,856 条旧结果）+ `.osu` 缓存复用，补算 **25,775 个组合仅 1,671 秒、fail=0**，写回 `Beatmap.MOD_STAR` / `MOD_MAX_PP` 后候选池 8 键齐全。
+- 完整 `pipeline.py`（`tools/run_pipeline_scale.py`，`--skip-fetch` + 覆盖校验）：**173 秒**完成训练、kNN、FTS4、VACUUM 与部署；`result/data_deploy.db` 内 `UserEmbedding=1000`、`BeatmapEmbedding=5703`。原 150 人库备份在本地 `result/backup_150users/`（gitignored）。
+
+**训练收敛指标**
+- ALS 训练至第 **23 轮**后进入平台期并正常早停（对比 150 人时第 2 轮即早停）：user `r2_adj` 从 epoch 1 的 `0.2070` → epoch 2 `0.6642` → epoch 10 `0.8149` → epoch 20 `0.8385` → epoch 23 `0.8395`（MSE 约 `0.0342`）；beatmap `r2_adj` 稳定在 `~0.836`。
+- **8/8 Mod 嵌入全部训练完成**（`ModEmbedding.mod_embedding_alpha` 均 > 0）：NM 7.33、HD 5.75、HR 7.56、DT 7.54、HDHR 5.00、HDDT 4.13、HRDT 11.85、HDHRDT 2.22，嵌入向量范数均非零。
+- `predict_score_std` 不再返回 `None`：返回归一化预测比值与标准差（经 `map_osu_pp(..., real_to_train=False, max_pp)` 换算为 PP，例如某 796 PP 玩家某图预测比值 `0.751±0.185` 对应约 `626±1σ` 区间 PP）。
+- 测试：20 项纯标准库契约测试 + 7 项真实数据测试 = **27 项全部通过**（`tools/run_recommender_smoke.py` 在部署库临时副本上 smoke `rc=0`）。
+
+**为达到收敛所做的代码修正（均已入库）**
+1. `train_pass_kernel.py` 固定 `n_neighbors=150` → `train_utils.resolve_n_neighbors` 自适应到用户数，且 `estimate_pass_probability` 的 3 分位索引对 `<4` 邻居做了保护。
+2. `score/std_provider.py` `provide_mod_data` 固定 `score_id % 30`（1/30）抽样 → `train_utils.mod_sampling_clause`：当 Mod 成绩池 `< 600` 条时取消取模抽样直接用全量（否则 taiko `HD+HR+DT` 池 254 条抽样后只剩 5 条 < 20 门槛导致 `mod='88'` 永远不训练）；大 Mod 池抽样不变。
+3. `recommend/std_pp_ruleset.py` recall 后处理对缺失目标 Mod 属性的候选图安全跳过（`KeyError` 防护）。另外注意：属性若只回填 `--scope scored`（仅玩家打过的组合）虽然训练够用，但**推理 recall 面向所有候选图查指定 Mod，正式出推荐前应跑 `--scope all` 补齐 8 键**（或依赖缺键跳过逻辑）。
+
+**推荐质量：有真实个性化信号，但仍有明显局限（客观评估）**
+- 个性化与通过率核有效：不同段位用户推荐分布明显不同。例如一名 BP 约 `1624 PP`、普通池星数中位 `10.38★` 的玩家，DT 推荐 Top5 在 `11.0–11.5★`、预测 PP `1537–1617`、`break_prob` `0.51–0.61`、`pass_prob` `0.72–0.77`（贴近期望的高收益刷分区间）；两名 BP `500–800 PP`、星数中位 `7.2–7.4★` 的玩家，推荐集中在约 `8.1–8.6★`、预测 PP `590–780`，`pass_prob` 在 `0.2–0.78` 间随难度拉开差距，不再是无意义的固定高星输出。
+- 仍存在的局限：
+  - **候选池来源偏差**：候选来自全球排行榜前 1000 玩家的 Top100（约 5,703 张谱面），热门 farm 图占比高，跨用户的 Top 推荐会反复出现同一批热门图（如 `4405958`、`4505714`）；对普通玩家推荐的 NM 星数（均值约 8.2–8.5★）仍略高于其普通池舒适星（7.2–7.4★）。
+  - **部分列口径特性**：当模型预测分低于用户当前 BP100 门槛时，该谱面 `pp_gain_expect` 为 `0`（例如上述 1624 PP 强玩家的 NM 推荐预测仅 920–1068 PP，多数 `pp_gain_expect=0`）；未在该 Mod 下留下高成绩记录的谱面 `break_prob` 容易接近 `1.0`，实际筛选时更依赖 `pp_gain_expect` 与 `pass_prob` 共同判断。
+  - 结论：**「模型在 ~1000 用户下能收敛并产出有意义推荐」已得到验证；「推荐质量达到可替代现有公式版/直接线上服务」尚未达到**，下一步若要继续这条线，优先扩充/分层抽样候选用户与谱面（不要只取排行榜顶端玩家）并审视排序与 break_prob 口径。
