@@ -129,6 +129,7 @@ def main():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--exclude-uids", default="18484921", help="comma-separated UIDs to exclude (cold-start test accounts)")
     parser.add_argument("--dry-run", action="store_true", help="only collect/select plan, do not fetch Top100")
+    parser.add_argument("--resume", action="store_true", help="reuse result/stratified_plan.json and skip users with scores")
     args = parser.parse_args()
 
     scale_runtime.setup_repo()
@@ -138,20 +139,26 @@ def main():
     import data_fetcher
 
     exclude_ids = {int(x) for x in args.exclude_uids.split(",") if x.strip()}
+    plan_path = os.path.join("result", "stratified_plan.json")
     conn_ro = sqlite3.connect("file:result/data.db?mode=ro", uri=True)
     existing_ids = {r[0] for r in conn_ro.execute("SELECT id FROM User WHERE game_mode='taiko'")}
+    scored_ids = {r[0] for r in conn_ro.execute("SELECT DISTINCT user_id FROM Score")}
     conn_ro.close()
     print(f"[init] existing users={len(existing_ids)} excluded={sorted(exclude_ids)}", flush=True)
     print("[init] before:", scale_runtime.db_stats(), flush=True)
 
-    pool = collect_candidates(api, args.interval)
-    chosen = select_stratified(pool, existing_ids, exclude_ids, args.seed)
-    print(f"[select] total new users={len(chosen)}", flush=True)
-
-    plan_path = os.path.join("result", "stratified_plan.json")
-    with open(plan_path, "w", encoding="utf-8") as fh:
-        json.dump({"seed": args.seed, "excluded": sorted(exclude_ids),
-                   "bands": PP_BANDS, "selected": chosen}, fh, ensure_ascii=False, indent=1)
+    if args.resume and os.path.isfile(plan_path):
+        with open(plan_path, encoding="utf-8") as fh:
+            plan = json.load(fh)
+        chosen = [c for c in plan["selected"] if c["uid"] not in scored_ids]
+        print(f"[resume] plan had {len(plan['selected'])} users, {len(plan['selected'])-len(chosen)} already fetched, {len(chosen)} remaining", flush=True)
+    else:
+        pool = collect_candidates(api, args.interval)
+        chosen = select_stratified(pool, existing_ids, exclude_ids, args.seed)
+        print(f"[select] total new users={len(chosen)}", flush=True)
+        with open(plan_path, "w", encoding="utf-8") as fh:
+            json.dump({"seed": args.seed, "excluded": sorted(exclude_ids),
+                       "bands": PP_BANDS, "selected": chosen}, fh, ensure_ascii=False, indent=1)
     if args.dry_run:
         print("[dry-run] plan saved, skipping Top100 fetch", flush=True)
         return 0
