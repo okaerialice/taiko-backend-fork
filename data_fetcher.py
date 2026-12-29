@@ -12,6 +12,11 @@ from data import api
 from data.model import *
 import subprocess
 
+# When True, parse_beatmap_data() leaves mod attributes empty instead of
+# invoking osu-tools; used by fetch_mode(..., skip_attributes=True) for sample runs.
+SKIP_ATTRIBUTE_CALCULATION = False
+
+
 def ensure_beatmap_star(beatmap_id, ht_star, dt_star, star):
     """
     @deprecated use ensure_beatmap_attributes instead
@@ -89,8 +94,8 @@ def ensure_beatmap_attributes(beatmap_id, mod_stars, mod_max_pp, mode):
     """
     if mode == 'mania':
         raise NotImplemented
-    elif mode == 'osu':
-        mods = osu_utils.STD_MODS
+    elif mode in ('osu', 'taiko'):
+        mods = osu_utils.STD_MODS if mode == 'osu' else osu_utils.TAIKO_MODS
         mod_stars = _coerce_mod_dict(mod_stars)
         mod_max_pp = _coerce_mod_dict(mod_max_pp)
         if len(mod_stars) == len(mods) and len(mod_max_pp) == len(mods):
@@ -188,7 +193,7 @@ def parse_beatmap_data(beatmap_data, beatmapset_data, conn: sqlite3.Connection, 
             Beatmap.DT_STAR: dt_star,
             Beatmap.STAR: star
         })
-    elif mode == 'osu':
+    elif mode in ('osu', 'taiko'):
         old = repository.select_first(conn, Beatmap.TABLE_NAME,
                                       project=[Beatmap.SUM_SCORES, Beatmap.MOD_STAR,
                                                Beatmap.MOD_MAX_PP],
@@ -200,8 +205,9 @@ def parse_beatmap_data(beatmap_data, beatmapset_data, conn: sqlite3.Connection, 
             mod_star = json.loads(mod_star) if mod_star is not None else None
             mod_max_pp = json.loads(mod_max_pp) if mod_max_pp is not None else None
         try:
-            mod_star, mod_max_pp = ensure_beatmap_attributes(beatmap_data['id'], mod_star,
-                                                             mod_max_pp, mode)
+            if not SKIP_ATTRIBUTE_CALCULATION:
+                mod_star, mod_max_pp = ensure_beatmap_attributes(beatmap_data['id'], mod_star,
+                                                                 mod_max_pp, mode)
 
         except Exception:
             print(f"ensure_beatmap_attributes error in {beatmap_data['id']}!!!")
@@ -611,7 +617,7 @@ def insert_scores(conn, score_db_data):
     repository.insert_or_replace(conn, Score.TABLE_NAME, data, or_ignore=False)
 
 
-def post_process_db_std(user_id=None, conn=None):
+def post_process_db_common(user_id=None, conn=None):
     """
     fill up the blanks about Score.GAME_MODE, Score.CS
     @param user_id:osu uid
@@ -747,8 +753,8 @@ def update_single_user(connection, config: NetworkConfig, user_name=None, user_i
         fetch_best_performance_for_user_online(config, uid, connection)
         if game_mode == 'mania':
             post_process_db_mania(uid, connection)
-        elif game_mode == 'osu':
-            post_process_db_std(uid, connection)
+        elif game_mode in ('osu', 'taiko'):
+            post_process_db_common(uid, connection)
         else:
             raise
         train_personal_embedding_online(config, f"{uid}-{game_mode}-{variant}", connection)
@@ -795,10 +801,28 @@ def fetch_mania():
         print("ERROR: " + str(api.recent_request))
         raise e
 
-def fetch_std():
+DEFAULT_COUNTRIES = [None, "US", "RU", "DE", "CA", "PL", "PH", "FR", "JP", "BR", "GB",
+                     "ID", "AU", "TW", "CL", "MY", "KR", "UA", "MX", "CN"]
+
+
+def fetch_mode(game_mode, mode_int, countries=None, max_page=10000, max_best_users=1000000,
+               max_maps=1000000, skip_attributes=False):
     """
-    integrate functions among fetch users' ranking, users' bp, ranked beatmaps and top scores of ranked beatmaps
+    Fetch rankings, ranked beatmaps, best performances and mod attributes for one ruleset.
+
+    @param game_mode: 'osu' / 'taiko' (the value stored in game_mode columns)
+    @param mode_int: osu! API mode_int (0=osu, 1=taiko, 2=fruits, 3=mania)
+    @param countries: list of country codes to fetch; None means the default country list
+    @param max_page: max ranking pages per country (one page = 50 users)
+    @param max_best_users: max number of users whose Top100 are fetched
+    @param max_maps: max beatmapset pages for ranked beatmaps
+    @param skip_attributes: skip osu-tools mod star / max-pp backfill (for small sample runs)
     """
+    if countries is None:
+        countries = DEFAULT_COUNTRIES
+    global SKIP_ATTRIBUTE_CALCULATION
+    previous_skip = SKIP_ATTRIBUTE_CALCULATION
+    SKIP_ATTRIBUTE_CALCULATION = bool(skip_attributes)
     with repository.get_connection() as conn_:
         User.create(conn_)
         Beatmap.create(conn_)
@@ -806,19 +830,28 @@ def fetch_std():
         Task.create(conn_)
 
     try:
-        for country in [None, "US", "RU", "DE", "CA", "PL", "PH", "FR", "JP", "BR", "GB",
-                        "ID", "AU", "TW", "CL", "MY", "KR", "UA", "MX", "CN"]:
-            fetch_user_ranking(game_mode='osu', variant="", country=country)
+        for country in countries:
+            fetch_user_ranking(game_mode=game_mode, variant="", max_page=max_page, country=country)
 
-        fetch_ranked_beatmaps(0)
-        fetch_best_performance(game_mode='osu')
-        post_process_db_std()
+        fetch_ranked_beatmaps(mode_int, max_maps=max_maps)
+        fetch_best_performance(game_mode=game_mode, max_user=max_best_users)
+        post_process_db_common()
+
+        if skip_attributes:
+            return
 
         conn = repository.get_connection()
-        for x in repository.select(conn, Beatmap.TABLE_NAME, [Beatmap.ID, Beatmap.MOD_STAR, Beatmap.MOD_MAX_PP]):
+        pending = 0
+        for x in repository.select(conn, Beatmap.TABLE_NAME, [Beatmap.ID, Beatmap.MOD_STAR, Beatmap.MOD_MAX_PP],
+                                   where={Beatmap.GAME_MODE: game_mode}):
             bid, mod_star, mod_max_pp = x
             if mod_star == "{}":
-                mod_star, mod_max_pp = ensure_beatmap_attributes(bid, mod_star, mod_max_pp, "osu")
+                try:
+                    mod_star, mod_max_pp = ensure_beatmap_attributes(bid, mod_star, mod_max_pp, game_mode)
+                except Exception as e:
+                    # one broken beatmap / transient osu-tools failure must not abort the whole backfill
+                    print(f"ensure_beatmap_attributes error in {bid}: {e}")
+                    continue
                 repository.update(conn, Beatmap.TABLE_NAME, [{
                     Beatmap.MOD_STAR: json.dumps(mod_star, separators=(',', ':')),
                     Beatmap.MOD_MAX_PP: json.dumps(mod_max_pp, separators=(',', ':')),
@@ -826,11 +859,28 @@ def fetch_std():
                     Beatmap.ID: bid
                 }])
                 print(bid, mod_star, mod_max_pp)
-                conn.commit()
+                pending += 1
+                if pending >= 50:
+                    conn.commit()
+                    pending = 0
+        if pending:
+            conn.commit()
 
     except Exception as e:
         print("ERROR: " + str(api.recent_request))
         raise e
+    finally:
+        SKIP_ATTRIBUTE_CALCULATION = previous_skip
+
+
+def fetch_std():
+    """Integrate the full std data fetch (kept for backward compatibility)."""
+    fetch_mode('osu', 0)
+
+
+def fetch_taiko():
+    """Integrate the full taiko data fetch (kept for backward compatibility)."""
+    fetch_mode('taiko', 1)
 
 if __name__ == "__main__":
     with repository.get_connection() as conn_:

@@ -162,6 +162,9 @@ STD_MODS = dict(
     [['NM'], ['HD'], ['HR'], ['DT'], ['HD', 'HR'], ['HD', 'DT'], ['HR', 'DT'], ['HR', 'HD', 'DT']]
 )
 
+# osu!taiko uses the same mod bitmask for HD/HR/DT combinations as osu!standard.
+TAIKO_MODS = dict(STD_MODS)
+
 def predict_score_std(connection, uid, variant, config: NetworkConfig, bid, mod):
     """
     Predict score with standard deviation using Beyasian Linear Regression.
@@ -303,7 +306,7 @@ def get_user_bp(connection, user_id,
             user_bp.update(int(bid), int(speed), score, pp, star, score_id=score_id,
                            cs=cs)  # , embeddings)
         return user_bp
-    elif config.game_mode == 'osu':
+    elif config.game_mode in ('osu', 'taiko'):
         sql = (f"SELECT Beatmap.id, Score.PP, Score.{Score.SCORE_ID}, Beatmap.{Beatmap.MOD_STAR}, "
                 f"Score.{Score.IS_DT}, Score.{Score.IS_HD}, Score.{Score.IS_HR}, "
                 f"Score.{Score.SCORE} "

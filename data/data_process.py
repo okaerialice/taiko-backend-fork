@@ -146,7 +146,7 @@ def load_beatmap_embedding_online(table_name, primary_keys, embedding_name, conf
             f"AND s.cs == '{variant[0]}' "
             f"AND s.{Score.PP} >= 1 "
             f"AND NOT s.{Score.IS_EZ} ")
-    elif config.game_mode == 'osu':
+    elif config.game_mode in ('osu', 'taiko'):
         sql = (
             f"SELECT DISTINCT {Score.BEATMAP_ID} "
             f"FROM {Score.TABLE_NAME} "
@@ -266,9 +266,10 @@ def load_weight(config: NetworkConfig):
                                                                      ", ".join(
                                                                          BeatmapEmbedding.PRIMARY_KEYS)),
                           where={Beatmap.GAME_MODE: config.game_mode})
-        if config.game_mode == 'osu':
+        if config.game_mode in ('osu', 'taiko'):
+            mods = osu_utils.STD_MODS if config.game_mode == 'osu' else osu_utils.TAIKO_MODS
             inserted = []
-            for mod_int, mod_list in osu_utils.STD_MODS.items():
+            for mod_int, mod_list in mods.items():
                 inserted.append({
                     ModEmbedding.MOD: str(mod_int),
                     ModEmbedding.SPEED: 1 if "DT" in mod_list else 0,
@@ -340,7 +341,7 @@ def load_weight(config: NetworkConfig):
 
         if config.game_mode == 'mania':
             mod_embedding_initializer = mod_embedding_initializer_mania
-        elif config.game_mode == 'osu':
+        elif config.game_mode in ('osu', 'taiko'):
             mod_embedding_initializer = mod_embedding_initializer_std
         else:
             raise

@@ -61,3 +61,30 @@ python pipeline.py
 ## About
 
 Please visit https://alphaosu.keytoix.vip/about for more details about the algorithm.
+
+
+## osu!taiko support (experimental)
+
+osu!taiko runs through the same pipeline using a dedicated config. `pipeline.py` reads the config path from its last argument:
+
+```bash
+python pipeline.py config/taiko.json
+```
+
+What is included:
+
+- **Data fetching**: `data_fetcher.fetch_taiko()` (via `fetch_mode`) fetches taiko rankings, Top100 scores and ranked taiko beatmaps; score attributes (`star_rating`, `max_combo`, `mono_stamina_factor`) and per-mod max PP are computed with `osu-tools` (`simulate taiko`). Standard maps are filtered out when backfilling taiko attributes.
+- **Training**: `score/taiko_provider.py` reuses the standard ALS provider on taiko-only temporary tables (taiko shares the HD/HR/DT mod bitmask, so the 8 mod combinations line up with `osu!standard`); the kNN pass kernel is shared. `recommend/taiko_pp_ruleset.py` reuses the standard PP ruleset with taiko's mod mapping.
+- **Inference**: `python recommender.py taiko <user_id>` prints the top picks per mod and writes reports to `report/taiko/`.
+
+### Tests
+
+```bash
+python tests/test_core_contract.py     # generic pipeline contract tests (standard library only)
+python tests/test_taiko_contract.py    # taiko contract tests (standard library only)
+python tests/test_taiko_real_data.py   # optional; needs requirements.txt and a trained result/ artifact
+```
+
+`.github/workflows/ci.yml` runs both contract test files on push/PR; the real-data job is informational and skips cleanly on a fresh clone.
+
+> Note: this is experimental. The model has only been validated on small samples (hundreds to a few thousand users); recommendation quality at full scale has not been benchmarked.

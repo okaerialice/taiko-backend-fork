@@ -20,9 +20,35 @@ jobs:
         with:
           python-version: "3.12"
 
-      # tests/test_core_contract.py only uses the standard library, so it runs
-      # without installing requirements.txt. It statically asserts the pipeline
-      # invariants (SQLite pragmas and connection closing, osu-tools call shape,
-      # adaptive kNN neighbours, rare-mod sampling, recall key guards).
-      - name: Run contract tests
+      # The contract tests only use the standard library, so they run without
+      # installing requirements.txt. They statically assert pipeline invariants
+      # (SQLite pragmas and connection closing, osu-tools call shape, adaptive
+      # kNN neighbours, rare-mod sampling, recall key guards) and the taiko
+      # wiring (config keys, provider filters, mod bitmask handling).
+      - name: Run core contract tests
         run: python tests/test_core_contract.py
+
+      - name: Run taiko contract tests
+        run: python tests/test_taiko_contract.py
+
+  real-data-tests:
+    name: Taiko real-data tests
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      # These need the full dependency set and a trained result/ artifact.
+      # Without them they skip cleanly, so they are informational here rather
+      # than a gate.
+      - name: Run real-data tests
+        run: python tests/test_taiko_real_data.py

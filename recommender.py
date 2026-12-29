@@ -3,7 +3,7 @@ import time
 
 import osu_utils
 from data.model import *
-from recommend import PPRuleSet, ManiaPPV3, ManiaPPV4, STDPP
+from recommend import PPRuleSet, ManiaPPV3, ManiaPPV4, STDPP, TaikoPP
 
 
 class PPRecommender:
@@ -15,6 +15,8 @@ class PPRecommender:
         self.speed_to_pass_model = {}
         if config.game_mode == "osu":
             self.pp_rule_set = STDPP(config, connection)
+        elif config.game_mode == 'taiko':
+            self.pp_rule_set = TaikoPP(config, connection)
         elif config.game_mode == 'mania':
             if rule == 3:
                 self.pp_rule_set: PPRuleSet = ManiaPPV3(config, connection)
@@ -287,6 +289,77 @@ def test_std(uid=None):
     }, os.path.join("report", "std", f"{user_name[0]} - similar users.xlsx"), 0)
 
 
+def test_taiko(uid=None):
+    import sys
+
+    if uid is None:
+        uid = sys.argv[-1]
+    config = NetworkConfig.from_config("config/taiko.json")
+
+    connection = repository.get_connection()
+    user_row = repository.select_first(connection, User.TABLE_NAME, project=[User.NAME],
+                                       where={User.ID: uid})
+    if user_row is None:
+        print(f"user {uid} not found in {config.game_mode} database")
+        return
+    user_name = user_row[0]
+    print(user_name)
+    recommender = PPRecommender(config, connection)
+    user_bp = recommender.pp_rule_set.user_bp(uid)
+    if len(user_bp.pp_order_list) == 0:
+        print(f"user {uid} has no {config.game_mode} scores in database")
+        return
+
+    results = {}
+    results_recommend = {}
+    for mod in osu_utils.TAIKO_MODS.values():
+        data = recommender.recall(uid, beatmap_ids=[], required_mods=mod,
+                                  min_pp=min(user_bp.pp_order_list), max_size=3000)
+        results["".join(mod)] = data.copy()
+        if len(data) == 0:
+            results_recommend["".join(mod)] = data.copy()
+            print(f"[{'+'.join(mod)}] no candidates")
+            continue
+        ranked = recommender.rank(uid, data, user_bp)
+        results_recommend["".join(mod)] = ranked.copy()
+        print(f"[{'+'.join(mod)}] candidates={len(ranked)}")
+        if "".join(mod) == "NM":
+            print(ranked.head(5)[["name", "star", "pred_pp", "pp_gain_expect",
+                                  "break_prob", "pass_prob"]].to_string())
+    save_excel(results, f"report/taiko/{user_name}_bp.xlsx", 0)
+    save_excel(results_recommend, f"report/taiko/{user_name}_recommend.xlsx", 0)
+
+    st = time.time()
+    similar_users = recommender.similarity(uid, "")
+    print(f"Similarity time: {time.time() - st}")
+
+    st = time.time()
+    similar_users_db = recommender.similarity_tree(uid, "")
+    print(f"Similarity time db: {time.time() - st}")
+
+    save_excel({
+        "users": similar_users,
+        "db": similar_users_db,
+    }, os.path.join("report", "taiko", f"{user_name} - similar users.xlsx"), 0)
+
+
+def main(argv=None):
+    """CLI entry: `python recommender.py <osu|taiko|mania> <user_id>`.
+
+    For backwards compatibility, a single user id argument still runs the
+    legacy mania report (`python recommender.py <user_id>`).
+    """
+    import sys
+
+    argv = sys.argv[1:] if argv is None else list(argv)
+    modes = {"osu": test_std, "taiko": test_taiko, "mania": test_mania}
+    if len(argv) == 2 and argv[0] in modes:
+        modes[argv[0]](argv[1])
+    elif len(argv) == 1 and argv[0] not in modes:
+        test_mania(argv[0])
+    else:
+        print("Usage: python recommender.py <osu|taiko|mania> <user_id>")
+
+
 if __name__ == "__main__":
-    test_mania()
-    # test_std()
+    main()
