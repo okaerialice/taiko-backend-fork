@@ -198,6 +198,9 @@ def main():
             eta = dt / i * (len(chosen) - i)
             print(f"[fetch] {i}/{len(chosen)} ok={ok_count} elapsed={dt/60:.1f}min eta={eta/60:.1f}min", flush=True)
 
+    # Upstream fetch_mode calls post_process_db_common at the end to fill
+    # Score.game_mode and Score.cs from Beatmap; required by all training SQL.
+    data_fetcher.post_process_db_common(conn=conn)
     repository.close_all_connections()
     print(f"[fetch] DONE ok={ok_count}/{len(chosen)} in {(time.time()-t0)/60:.1f}min", flush=True)
     print("[fetch] after:", scale_runtime.db_stats(), flush=True)
