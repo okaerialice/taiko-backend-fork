@@ -1,7 +1,7 @@
 # AlphaOsu! — taiko 实验性 fork
 
 > **个人实验性 fork**：本仓库在上游 AlphaOSU/AlphaOSU 基础上实验性加入 osu!taiko 支持
-> （**尚未完成端到端验证**）。
+> （**小样本已跑通，全量规模尚未验证**）。
 > taiko 改动清单、运行方式与已知限制见 **[TAIKO.md](TAIKO.md)**。
 > 上游仓库未附带 License，本 fork 仅作个人研究备查，**不授予任何再分发许可**。
 >
