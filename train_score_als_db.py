@@ -92,7 +92,7 @@ def train_embedding(key, get_data_method, epoch, config,
     """
     time_io = time.time()
     global cache
-    if key in cache:
+    if cachable and key in cache:
         data = cache[key]
     else:
         data = get_data_method(key, epoch)
@@ -313,6 +313,9 @@ def train_score_by_als(config: NetworkConfig, connection: sqlite3.Connection):
     else:
         raise
     provider = provider_cls(weights, config, connection)
+    # user/beatmap training samples do not depend on the epoch, so cache them
+    # across epochs to avoid re-querying SQLite for every entity every round.
+    cache.clear()
 
     def provide_user_data(k, e):
         return provider.provide_user_data(k, e)
@@ -333,7 +336,7 @@ def train_score_by_als(config: NetworkConfig, connection: sqlite3.Connection):
         for beatmap_key in pbar:
             train_embedding(beatmap_key, provide_beatmap_data, epoch, config,
                             weights.beatmap_embedding, statistics, pbar, weights.user_embedding,
-                            weights.mod_embedding, cachable=False)
+                            weights.mod_embedding, cachable=True)
         tqdm.write(pbar.desc)
 
         # train user
@@ -342,7 +345,7 @@ def train_score_by_als(config: NetworkConfig, connection: sqlite3.Connection):
         for user_key in pbar:
             train_embedding(user_key, provide_user_data, epoch, config,
                             weights.user_embedding, statistics, pbar, weights.beatmap_embedding,
-                            weights.mod_embedding, cachable=False)
+                            weights.mod_embedding, cachable=True)
         tqdm.write(pbar.desc)
 
         cur_r2 = mean(statistics.r2_adj_list)

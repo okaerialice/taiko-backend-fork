@@ -3,6 +3,7 @@ import pickle
 
 from data import data_process
 from data.model import *
+from train_utils import resolve_n_neighbors
 
 
 def construct_nearest_neighbor(config: NetworkConfig):
@@ -31,9 +32,12 @@ def construct_nearest_neighbor(config: NetworkConfig):
         if v != first_variant:
             user_embs[emb_id, 0] += 50
 
-    # find NearestNeighbors
+    # find NearestNeighbors (cap n_neighbors at the number of available users)
     print("Fitting")
-    nbrs = NearestNeighbors(n_neighbors=150, n_jobs=-1).fit(user_embs)
+    n_neighbors = resolve_n_neighbors(len(user_embs), requested=150)
+    if n_neighbors < 150:
+        print(f"NOTE: only {len(user_embs)} user embeddings (< 150); using n_neighbors={n_neighbors}")
+    nbrs = NearestNeighbors(n_neighbors=n_neighbors, n_jobs=-1).fit(user_embs)
     with open(config.ball_tree_path_train, 'wb') as f:
         pickle.dump((nbrs, user_ids, first_variant), f)
     print("Find neighbors")
@@ -82,17 +86,25 @@ def estimate_pass_probability(uid, variant, beatmap_ids, speed, config: NetworkC
     @param is_hr: HR mod (std only)
     @return: probabilities for each beatmap id.
     """
-    cur_nbrs_ids, cur_nbrs_distance = repository.select(connection, UserEmbedding.TABLE_NAME,
-                                                        [UserEmbedding.NEIGHBOR_ID,
-                                                         UserEmbedding.NEIGHBOR_DISTANCE],
-                                                        where={
-                                                            UserEmbedding.USER_ID: uid,
-                                                            UserEmbedding.VARIANT: variant,
-                                                            UserEmbedding.GAME_MODE: config.game_mode
-                                                        }).fetchone()
+    row = repository.select(connection, UserEmbedding.TABLE_NAME,
+                            [UserEmbedding.NEIGHBOR_ID,
+                             UserEmbedding.NEIGHBOR_DISTANCE],
+                            where={
+                                UserEmbedding.USER_ID: uid,
+                                UserEmbedding.VARIANT: variant,
+                                UserEmbedding.GAME_MODE: config.game_mode
+                            }).fetchone()
+    if not row or row[0] is None:
+        # Unseen / low-sample users have no kNN neighbor row (their personal
+        # embedding was not fitted). Return conservative zero pass probability
+        # instead of crashing on None unpack.
+        return np.zeros(len(beatmap_ids), dtype=np.float32)
+    cur_nbrs_ids, cur_nbrs_distance = row
     cur_nbrs_ids = repository.db_to_np(cur_nbrs_ids)
     cur_nbrs_distance = repository.db_to_np(cur_nbrs_distance)
-    cur_nbrs_distance = np.clip(cur_nbrs_distance - np.partition(cur_nbrs_distance, 3)[3], 0, 500) # remove the 3rd smaller
+    # Remove the 3rd smaller neighbor distance when available; clamp index for <4 neighbors.
+    kth = min(3, max(0, len(cur_nbrs_distance) - 1))
+    cur_nbrs_distance = np.clip(cur_nbrs_distance - np.partition(cur_nbrs_distance, kth)[kth], 0, 500)
     # cur_nbrs_weights = np.exp(-cur_nbrs_distance / (2 * config.pass_band_width ** 2))
     cur_nbrs_weights = 1 / (cur_nbrs_distance + 1) ** config.pass_band_width
     scores = np.zeros(len(beatmap_ids), dtype=np.float32)

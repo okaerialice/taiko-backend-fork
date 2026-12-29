@@ -12,7 +12,6 @@ from data import api
 from data.model import *
 import subprocess
 
-
 def ensure_beatmap_star(beatmap_id, ht_star, dt_star, star):
     """
     @deprecated use ensure_beatmap_attributes instead
@@ -47,19 +46,54 @@ def ensure_beatmap_star(beatmap_id, ht_star, dt_star, star):
     return ht_star, dt_star, star
 
 
+def _parse_osu_tools_json(output):
+    """
+    Parse the JSON printed by `PerformanceCalculator simulate ... -j`.
+    Current osu-tools prints a single result object (camelCase keys); older
+    builds printed a list of results, which is also accepted defensively.
+    """
+    text = output.decode("utf-8", errors="replace") if isinstance(output, (bytes, bytearray)) else str(output)
+    try:
+        result = json.loads(text)
+    except json.JSONDecodeError:
+        start = text.find("{")
+        if start < 0:
+            raise
+        result = json.loads(text[start:])
+    if isinstance(result, list):
+        return result[0]
+    return result
+
+
+def _coerce_mod_dict(value):
+    """DB rows store mod dicts as JSON strings (e.g. '{}'); accept dict or str."""
+    if isinstance(value, str):
+        value = json.loads(value) if value.strip() else {}
+    return dict(value) if value else {}
+
+
 def ensure_beatmap_attributes(beatmap_id, mod_stars, mod_max_pp, mode):
     """
     fetch the sr / max pp of beatmap with various mods if it hadn't been fetched
+
+    Expects a recent ppy/osu-tools build: `simulate <mode> <file> -m <mod> ... -j`
+    computes one mod combination per invocation and prints a single JSON object.
+    (Older osu-tools accepted `-p` and enumerated every combination of several
+    `-m` flags in one call; that CLI is no longer supported by current master.)
+
     @param beatmap_id: bid
-    @param mod_stars: a dict (mod_int -> sr)
-    @param mod_max_pp: a dict (mod_int -> max pp)
-    @param mode_int: game mode
+    @param mod_stars: a dict or JSON string (mod_int -> sr)
+    @param mod_max_pp: a dict or JSON string (mod_int -> max pp)
+    @param mode: game mode
     @return: mod_stars, mod_max_pp
     """
     if mode == 'mania':
         raise NotImplemented
     elif mode == 'osu':
-        if mod_stars is not None and len(mod_stars) == len(osu_utils.STD_MODS) and mod_max_pp is not None:
+        mods = osu_utils.STD_MODS
+        mod_stars = _coerce_mod_dict(mod_stars)
+        mod_max_pp = _coerce_mod_dict(mod_max_pp)
+        if len(mod_stars) == len(mods) and len(mod_max_pp) == len(mods):
             return mod_stars, mod_max_pp
 
         osu_website = api.get_secret_value("osu_website", api.OSU_WEBSITE)
@@ -73,16 +107,22 @@ def ensure_beatmap_attributes(beatmap_id, mod_stars, mod_max_pp, mode):
 
         cmd = list(api.get_secret_value("osu_tools_command", []))
         assert len(cmd) > 0
-        cmd.extend(["simulate", "osu", beatmap_path, "-m", "DT", "-m", "HD", "-m", "HR", "-p"])
-        result = json.loads(subprocess.check_output(cmd))
 
-        mod_stars = {}
-        mod_max_pp = {}
-        for x in result:
-            mod_int = osu_utils.mods_to_db_key(list(map(lambda o: o['acronym'], x['score']['mods'])))
-            mod_stars[mod_int] = round(x['difficulty_attributes']['star_rating'], 5)
-            mod_max_pp[mod_int] = round(x['performance_attributes']['pp'], 5)
-        os.remove(beatmap_path)
+        try:
+            for mod_int, mod_list in mods.items():
+                if mod_int in mod_stars and mod_int in mod_max_pp:
+                    continue
+                mod_args = []
+                for mod in mod_list:
+                    if mod != 'NM':
+                        mod_args.extend(["-m", mod])
+                output = subprocess.check_output(
+                    cmd + ["simulate", mode, beatmap_path] + mod_args + ["-j"])
+                result = _parse_osu_tools_json(output)
+                mod_stars[mod_int] = round(result['difficulty_attributes']['star_rating'], 5)
+                mod_max_pp[mod_int] = round(result['performance_attributes']['pp'], 5)
+        finally:
+            os.remove(beatmap_path)
         return mod_stars, mod_max_pp
     else:
         raise NotImplemented
@@ -298,9 +338,10 @@ def fetch_user_ranking(game_mode, variant, max_page=10000, country=None):
     conn_ranking = repository.get_connection()
     while current_count < total_count and current_page < max_page:
         param = {
-            "variant": variant,
             "cursor[page]": current_page
         }
+        if variant:
+            param["variant"] = variant
         if country is not None:
             param['country'] = country
         data = api.request_auth_api("rankings/%s/performance" % game_mode, "GET", param)

@@ -3,6 +3,7 @@ import random
 
 import osu_utils
 from score.provider import *
+from train_utils import mod_sampling_clause
 
 
 class STDScoreDataProvider(BaseScoreDataProvider):
@@ -65,11 +66,16 @@ class STDScoreDataProvider(BaseScoreDataProvider):
         if user_mode != self.config.game_mode:
             return None
         table_name = f"{Score.TABLE_NAME}" if self.online else f"{Score.TABLE_NAME}_u"
+        # Offline training reads the mode-filtered temp tables (no game_mode
+        # column); the online path reads the full Score table and must filter by
+        # mode itself so other modes' scores of the same user are not mixed in.
+        mode_filter = f"AND {Score.GAME_MODE} == '{self.config.game_mode}' " if self.online else ""
         sql = (
             f"SELECT {Score.BEATMAP_ID}, {Score.PP}, {Score.IS_DT}, {Score.IS_HR}, {Score.IS_HD} "
             f"FROM {table_name} "
             f"WHERE {Score.USER_ID} == {user_id} "
             f"AND {Score.PP} >= 1 "
+            + mode_filter
             # f"AND NOT {Score.IS_EZ} AND NOT {Score.IS_FL} AND NOT {Score.IS_HT}"
         )
         mod_emb_id = []
@@ -163,9 +169,7 @@ class STDScoreDataProvider(BaseScoreDataProvider):
         is_hr = int(mod_key) & self.hr_int != 0
         is_hd = int(mod_key) & self.hd_int != 0
         mod_int = self.get_mod_int(is_dt, is_hr, is_hd)
-        sql = (
-            f"SELECT {Score.USER_ID}, {Score.BEATMAP_ID}, {Score.PP} "
-            f"FROM {Score.TABLE_NAME} "
+        base_where = (
             f"WHERE {Score.IS_DT} == {int(is_dt)} "
             f"AND {Score.IS_HR} == {int(is_hr)} "
             f"AND {Score.IS_HD} == {int(is_hd)} "
@@ -173,11 +177,19 @@ class STDScoreDataProvider(BaseScoreDataProvider):
             f"AND {Score.PP} >= 1 "
             f"AND NOT {Score.IS_EZ} AND NOT {Score.IS_FL} AND NOT {Score.IS_HT} "
         )
-        sql += f"AND {Score.SCORE_ID} % 30 == {epoch}"
+        total_for_mod = int(self.connection.execute(
+            f"SELECT COUNT(*) FROM {Score.TABLE_NAME} {base_where}"
+        ).fetchone()[0])
+        sample_sql, sample_params = mod_sampling_clause(
+            total_for_mod, epoch, self.config.embedding_size, column=Score.SCORE_ID
+        )
+        if not sample_sql and total_for_mod < 30 * self.config.embedding_size and total_for_mod >= self.config.embedding_size:
+            print(f"[ModTrain] mod={mod_int} pool={total_for_mod} (<{30 * self.config.embedding_size}); using all scores instead of 1/30 subsample")
+        sql = f"SELECT {Score.USER_ID}, {Score.BEATMAP_ID}, {Score.PP} FROM {Score.TABLE_NAME} {base_where}{sample_sql}"
         pps = []
         beatmap_emb_id = []
         user_emb_id = []
-        for x in repository.execute_sql(self.connection, sql):
+        for x in repository.execute_sql(self.connection, sql, sample_params or None):
             uid, bid, pp = x
             user_key = f"{uid}-{self.config.game_mode}-"
             if user_key not in self.weights.user_embedding.key_to_embed_id:

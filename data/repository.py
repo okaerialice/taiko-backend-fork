@@ -26,13 +26,43 @@ def db_to_np(text):
     return np.load(out)
 
 
+def _configure_connection(conn: sqlite3.Connection) -> sqlite3.Connection:
+    """Apply SQLite performance pragmas (safe for local training DB)."""
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA synchronous = NORMAL")
+    conn.execute("PRAGMA temp_store = MEMORY")
+    conn.execute("PRAGMA cache_size = -65536")  # 64 MiB page cache
+    conn.execute("PRAGMA busy_timeout = 30000")
+    return conn
+
+
+# Every connection handed out by get_connection(). sqlite3.Connection keeps an
+# internal statement cache that forms a reference cycle with the connection
+# itself, so simply dropping a connection does not close it deterministically.
+# On Windows an open connection blocks renaming/deleting the database file
+# (WinError 32), so the deploy step needs an explicit close of all of them.
+_OPEN_CONNECTIONS = []
+
+
 def get_connection(deploy=False, result_path="result"):
     if not os.path.isdir(result_path):
         os.makedirs(result_path)
-    if deploy:
-        return sqlite3.Connection(os.path.join(result_path, "data_deploy.db"))
-    else:
-        return sqlite3.Connection(os.path.join(result_path, "data.db"))
+    filename = "data_deploy.db" if deploy else "data.db"
+    conn = sqlite3.connect(os.path.join(result_path, filename), timeout=30.0)
+    conn = _configure_connection(conn)
+    _OPEN_CONNECTIONS.append(conn)
+    return conn
+
+
+def close_all_connections():
+    """Close every connection opened via get_connection() so database files
+    can be copied / renamed / deleted (required on Windows)."""
+    for conn in list(_OPEN_CONNECTIONS):
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
+    _OPEN_CONNECTIONS.clear()
 
 
 def execute_sql(conn: sqlite3.Connection, sql: str, parameters: Iterable = None):

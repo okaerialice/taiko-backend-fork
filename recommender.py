@@ -184,31 +184,39 @@ class PPRecommender:
 
 
 def save_excel(dfs, filename, idx_len):
-    writer = pd.ExcelWriter(filename, engine='xlsxwriter')
-    for sheetname, df in dfs.items():  # loop through `dict` of dataframes
-        df: pd.DataFrame
-        df.to_excel(writer, sheet_name=sheetname, index=idx_len != 0)  # send df to writer
-        worksheet = writer.sheets[sheetname]  # pull worksheet object
-        for idx, col in enumerate(df):  # loop through all columns
-            series = df[col]
-            max_len = max((
-                series.astype(str).map(len).max(),  # len of largest item
-                len(str(series.name))  # len of column name/header
-            )) + 1  # adding a little extra space
-            worksheet.set_column(idx + idx_len, idx + idx_len, max_len)  # set column width
-    writer.save()
+    directory = os.path.dirname(filename)
+    if directory:
+        os.makedirs(directory, exist_ok=True)
+    with pd.ExcelWriter(filename, engine='xlsxwriter') as writer:
+        for sheetname, df in dfs.items():  # loop through `dict` of dataframes
+            df: pd.DataFrame
+            df.to_excel(writer, sheet_name=sheetname, index=idx_len != 0)  # send df to writer
+            worksheet = writer.sheets[sheetname]  # pull worksheet object
+            for idx, col in enumerate(df):  # loop through all columns
+                series = df[col]
+                if len(series):
+                    item_len = series.map(lambda value: len(str(value))).max()
+                    if pd.isna(item_len):
+                        item_len = 0
+                else:
+                    item_len = 0
+                max_len = max(item_len, len(str(series.name))) + 1  # adding a little extra space
+                worksheet.set_column(idx + idx_len, idx + idx_len, max_len)  # set column width
 
 
-def test_mania():
+def test_mania(uid=None):
     import sys
-    import matplotlib.pyplot as plt
 
-    uid = sys.argv[-1]
+    if uid is None:
+        uid = sys.argv[-1]
     config = NetworkConfig.from_config("config/mania.json")
 
     connection = repository.get_connection()
     recommender = PPRecommender(config, connection, rule=4)
     data = recommender.predict(uid, key_count=[4])
+    if data is None:
+        print(f"user {uid} has no mania scores in database")
+        return
     data_json = data.reset_index(inplace=False).to_json(orient='records', index=True)
 
     user_name = repository.select_first(connection, User.TABLE_NAME, project=[User.NAME],
@@ -234,10 +242,11 @@ def test_mania():
         # json.dump(data_json, f)
 
 
-def test_std():
+def test_std(uid=None):
     import sys
 
-    uid = sys.argv[-1]
+    if uid is None:
+        uid = sys.argv[-1]
     config = NetworkConfig.from_config("config/osu.json")
 
     connection = repository.get_connection()
@@ -245,19 +254,20 @@ def test_std():
                                         where={User.ID: uid})
     print(user_name)
     recommender = PPRecommender(config, connection)
-    user_beatmap_ids = connection.execute(
-        "SELECT beatmap_id, pp FROM Score WHERE user_id == " + uid)
-    beatmap_ids_to_real_pp = {}
-    for x in user_beatmap_ids:
-        beatmap_ids_to_real_pp[x[0]] = x[1]
 
     results = {}
     results_recommend = {}
     user_bp = recommender.pp_rule_set.user_bp(uid)
+    if len(user_bp.pp_order_list) == 0:
+        print(f"user {uid} has no osu! scores in database")
+        return
     for mod in osu_utils.STD_MODS.values():
         data = recommender.recall(uid, beatmap_ids=[], required_mods=mod,
                                   min_pp=min(user_bp.pp_order_list), max_size=3000)
         results["".join(mod)] = data.copy()
+        if len(data) == 0:
+            results_recommend["".join(mod)] = data.copy()
+            continue
         data = recommender.rank(uid, data, user_bp)
         results_recommend["".join(mod)] = data.copy()
     save_excel(results, f"report/std/{user_name[0]}_bp.xlsx", 0)
